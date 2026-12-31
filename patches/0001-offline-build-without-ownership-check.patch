@@ -1,0 +1,17 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0cfac88..a935dbf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -915,7 +915,11 @@ if(ANDROID)
+     # The game inside the app: main() runs on a thread the app starts (android/native/game_jni.cpp), and it is the licensed client.
+     add_library(falcon_client SHARED src/main.cpp android/native/game_jni.cpp)
+     set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=falconMain")
+-    target_compile_definitions(falcon_client PRIVATE FALCON_REQUIRE_OWNERSHIP=1)
++    # This fork's offline build: the client does not ask Mojang whether the account owns the game, so the app
++    # starts without a Microsoft account. See the README of ROB-Hack/Falcon-Android.
++    if(NOT FALCON_OFFLINE_BUILD)
++        target_compile_definitions(falcon_client PRIVATE FALCON_REQUIRE_OWNERSHIP=1)
++    endif()
+     set_target_properties(falcon_client PROPERTIES OUTPUT_NAME "falcon_game")
+ else()
+     add_executable(falcon_client src/main.cpp)

@@ -22,11 +22,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - name: This repository (the offline layer)
+        uses: actions/checkout@v4
+
+      - name: This repository (the offline layer)
+        uses: actions/checkout@v4
+
+      - name: Falcon (upstream, at the pinned commit)
+        uses: actions/checkout@v4
         with:
           repository: ${{ env.UPSTREAM_REPOSITORY }}
           ref: ${{ env.UPSTREAM_COMMIT }}
           path: upstream
+
+      - name: Apply the offline layer
+        run: |
+          git -C upstream apply "$GITHUB_WORKSPACE/patches/0001-offline-build-without-ownership-check.patch"
+          cp overlay/android/AndroidManifest.xml upstream/android/AndroidManifest.xml
+          cp overlay/android/java/xyz/literaluu/falcon/OfflineActivity.java upstream/android/java/xyz/literaluu/falcon/OfflineActivity.java
+          git -C upstream status --short
 
       - uses: actions/setup-java@v4
         with:
@@ -72,7 +86,7 @@ jobs:
           cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
-            -DFALCON_BUILD_LAUNCHER=ON -DFALCON_BUILD_TESTS=OFF -DFALCON_HOST_MAKE_BLOB="$RUNNER_TEMP/make_blob" \
+            -DFALCON_BUILD_LAUNCHER=ON -DFALCON_BUILD_TESTS=OFF -DFALCON_OFFLINE_BUILD=ON -DFALCON_HOST_MAKE_BLOB="$RUNNER_TEMP/make_blob" \
             -DOPENSSL_ROOT_DIR="$PWD/openssl-android" -DOPENSSL_INCLUDE_DIR="$PWD/openssl-android/include" \
             -DOPENSSL_CRYPTO_LIBRARY="$PWD/openssl-android/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$PWD/openssl-android/lib/libssl.a"
 

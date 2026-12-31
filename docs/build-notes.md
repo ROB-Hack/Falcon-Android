@@ -2,7 +2,9 @@
 
 `.github/workflows/android.yml`, one job, `ubuntu-24.04`:
 
-1. Check out upstream Falcon at the pinned commit into `upstream/`.
+1. Check out this repository (the patch and the overlay), then upstream Falcon at the pinned commit into
+   `upstream/`, then apply the offline layer: `git -C upstream apply patches/…`, and copy the overlay's
+   manifest and `OfflineActivity.java` over upstream's.
 2. OpenSSL 3.5.4 for `android-arm64`, API 26, static, cached between runs (the NDK ships no TLS library for
    native code; the launcher and the game both speak HTTPS).
 3. Build the launcher's page: `npm ci && npm run build` in `upstream/launcher/ui`, target `chrome74` (a

@@ -32,6 +32,31 @@ published.
   ownership, downloads the game's assets and Falcon's data tables, and only then starts the client, which
   checks the same thing again. Falcon ships no Mojang assets or code.
 
+## The offline build (what this fork changes)
+
+Upstream's Android app is a licensed client: it signs in to Microsoft, checks that the account owns Minecraft:
+Java Edition, downloads the game's assets, and the client checks again. This fork starts without any account:
+
+- **`patches/0001-offline-build-without-ownership-check.patch`** — one hunk in `CMakeLists.txt`: the
+  `FALCON_REQUIRE_OWNERSHIP=1` define on `falcon_client` is now conditional, and the build passes
+  `-DFALCON_OFFLINE_BUILD=ON`. `src/main.cpp` is untouched: without that define it simply does not run the
+  check, which is the same "development build" path upstream documents.
+- **`overlay/android/AndroidManifest.xml`** — `OfflineActivity` is the app's entry point (upstream's
+  `LauncherActivity` stays in the APK but is no longer the launcher), and the app asks for
+  `MANAGE_EXTERNAL_STORAGE` so it can read a folder the player picks from shared storage.
+- **`overlay/android/java/xyz/literaluu/falcon/OfflineActivity.java`** — a small screen: "Choose Minecraft
+  folder" (a plain folder browser, because the native side needs a real path and a SAF document tree is not
+  one), a check of the eight files the title screen needs, then "Play". On the first Play it downloads
+  Falcon's own data tables (`falcon-data-26.3.zip`, about 2.4 MB, from upstream's release) into the app's
+  storage, and starts `GameActivity` with `--assets <picked folder> --data <tables> --username Player
+  --uuid <random>`. No token, no sign-in.
+- The workflow applies both before configuring; nothing else in upstream's tree is changed.
+
+What it still needs: the game's own files on the phone, in a folder the app can read (the folder holding
+`assets/`, or `assets/` itself). The APK ships none of them and never will: Falcon reads a copy of the game
+the player has, exactly as upstream intends. Singleplayer only for now; multiplayer is untouched upstream
+code and still expects an account.
+
 ## Licence
 
 Falcon is **source available, not open source**: the [Falcon License](LICENSE-Falcon.md) (PolyForm Shield
