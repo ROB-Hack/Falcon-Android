@@ -23,6 +23,12 @@ alias `falcon`, RSA 2048, valid 27 years. The certificate's SHA-256 fingerprint 
 match; a build signed with another key is refused by the phone until the old app is uninstalled. The key
 belongs to this repository and must not be replaced.
 
+## Delivering the build
+
+The repository is private, so its artifacts and any release on it are visible only to its owner. The APK is
+downloaded from the run's artifact and handed over as a file (or put in the owner's Drive). It is not
+published anywhere.
+
 ## What has and has not been run
 
 - Upstream's own Android job builds both arm64 and x86_64, and starts the x86_64 APK on an Android 10

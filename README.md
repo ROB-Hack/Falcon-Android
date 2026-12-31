@@ -21,8 +21,9 @@ There is no patch and no changed source file here. The APK is upstream's Android
 
 ## The APK
 
-Built by the "Android APK (arm64)" workflow: `falcon-android-arm64` artifact on the run, or a release once
-one is published.
+Built by the "Android APK (arm64)" workflow and kept in that run's `falcon-android-arm64` artifact. This
+repository is private and stays private: the build is for its owner's own use, handed over as a file, not
+published.
 
 - `arm64-v8a`, Android 8.0 (API 26) and later, OpenGL ES 3.2 required.
 - Two libraries in one app: the launcher (`LauncherActivity`, a web view showing the launcher page) and the
@@ -39,9 +40,10 @@ changing it for your own private use, and nothing else without written permissio
 maintainers: publishing a modified version or a build of your own, and porting it to another platform, both
 need their agreement.
 
-So: this repository is a private-use build of unmodified upstream source, and publishing its APK to anyone
-outside that use is exactly what the licence reserves. Upstream asks for such permission by issue on their
-repository or from Literal on Discord. Until they answer, treat a build here as the owner's own build.
+So this is a private repository holding a private-use build of unmodified upstream source, and the APK is
+delivered to its owner as a file. Publishing that build is exactly what the licence reserves, and nothing
+here is published. Upstream asks for such permission by issue on their repository, or from Literal on
+Discord; no such request has been made.
 
 Credits stay with them: Falcon is by its authors at <https://github.com/itarqos5/Falcon>. Not affiliated with
 Mojang or Microsoft; Minecraft is their trademark.
