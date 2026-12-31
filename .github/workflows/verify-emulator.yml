@@ -112,18 +112,20 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" emulator
           yes | "$sdk/sdkmanager" "emulator" "platform-tools" "system-images;android-29;default;x86_64" > /dev/null
           echo no | "$sdk/avdmanager" create avd -n test -k "system-images;android-29;default;x86_64" -d pixel
-          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -partition-size 2048 -gpu swiftshader_indirect -memory 2048 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
           timeout 420 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \
             || { tail -40 emulator/emulator.log; echo "the emulator did not start"; exit 1; }
           "$adb" install Falcon-*.apk
           "$adb" shell settings put secure immersive_mode_confirmations confirmed
-          "$adb" shell am start -W -n xyz.literaluu.falcon/.LauncherActivity
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity
           sleep 25
-          "$adb" exec-out screencap -p > emulator/launcher.png
+          "$adb" exec-out screencap -p > emulator/offline-start.png
           "$adb" logcat -d > emulator/logcat.txt
           grep -E "FATAL|AndroidRuntime|chromium.*(Error|Uncaught)|falcon" emulator/logcat.txt | tail -40 || true
           "$adb" shell pidof xyz.literaluu.falcon || { echo "the app is not running"; exit 1; }
+          "$adb" shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+          "$adb" shell cat /sdcard/ui.xml > emulator/ui.xml 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()

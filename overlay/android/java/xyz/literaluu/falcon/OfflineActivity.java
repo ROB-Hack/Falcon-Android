@@ -112,9 +112,9 @@ public final class OfflineActivity extends Activity {
         setContentView(column);
 
         SharedPreferences prefs = getSharedPreferences("falcon", MODE_PRIVATE);
-        String saved = prefs.getString("assets", "");
-        if (!saved.isEmpty()) {
-            File dir = new File(saved);
+        String savedPath = prefs.getString("assets", "");
+        if (!savedPath.isEmpty()) {
+            File dir = new File(savedPath);
             String problem = check(dir);
             if (problem == null) accept(dir);
             else status("Saved folder no longer usable: " + problem);
