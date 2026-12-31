@@ -1,0 +1,146 @@
+# Builds the Android app of Falcon (upstream, pinned below) for arm64 phones, and signs it with this
+# repository's own key so a new build installs over the previous one.
+#
+#   every push to main        the APK, uploaded as a workflow artifact
+#   run by hand               the same, and if a release tag is given, a release carrying the APK
+#
+# Everything that runs here is upstream Falcon's own Android build (android/, src/platform/android/):
+# this workflow only drives it on a GitHub runner and packages the result.
+name: Android APK (arm64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish the APK as a release with this tag (leave empty to only keep the artifact)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPOSITORY: itarqos5/Falcon
+  UPSTREAM_COMMIT: e9303b45d1e81d009797245c45040ea67eac2370
+  ANDROID_ABI: arm64-v8a
+  OPENSSL_VERSION: 3.5.4
+  OPENSSL_SHA256: 967311f84955316969bdb1d8d4b983718ef42338639c621ec4c34fddef355e99
+
+jobs:
+  apk:
+    name: arm64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Falcon (upstream, at the pinned commit)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          path: upstream
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          echo "ANDROID_NDK_ROOT=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ndk: ${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          ls "$ANDROID_HOME/platforms" | tail -3
+
+      # The NDK has no TLS or cryptography for native code: OpenSSL is built for the phone, as on Linux.
+      - uses: actions/cache@v4
+        id: openssl
+        with:
+          path: openssl-android
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ env.ANDROID_ABI }}-api26
+
+      - name: Build OpenSSL for Android
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: |
+          curl -sSLfo openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum -c
+          tar xzf openssl.tar.gz
+          cd "openssl-$OPENSSL_VERSION"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          ./Configure android-arm64 -D__ANDROID_API__=26 no-shared no-tests no-apps --prefix="$GITHUB_WORKSPACE/openssl-android" --libdir=lib
+          make -j4 build_libs > ../openssl.log || { tail -50 ../openssl.log; exit 1; }
+          make install_dev > /dev/null
+
+      - name: Build the launcher's page
+        working-directory: upstream/launcher/ui
+        run: |
+          npm ci --no-audit --no-fund --loglevel=error
+          npm run build --silent -- --outDir "$GITHUB_WORKSPACE/ui-dist" --emptyOutDir --target chrome74
+
+      - name: Configure
+        run: |
+          g++ -std=c++20 -O1 upstream/tools/make_blob.cpp -o "$RUNNER_TEMP/make_blob"
+          cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+            -DFALCON_BUILD_LAUNCHER=ON -DFALCON_BUILD_TESTS=OFF -DFALCON_HOST_MAKE_BLOB="$RUNNER_TEMP/make_blob" \
+            -DOPENSSL_ROOT_DIR="$PWD/openssl-android" -DOPENSSL_INCLUDE_DIR="$PWD/openssl-android/include" \
+            -DOPENSSL_CRYPTO_LIBRARY="$PWD/openssl-android/lib/libcrypto.a" -DOPENSSL_SSL_LIBRARY="$PWD/openssl-android/lib/libssl.a"
+
+      - name: Build
+        run: cmake --build build --target falcon_client falcon_launcher -j 4 -- -k 0
+
+      # Signed with this repository's key (secrets), so the phone installs one build over the last.
+      - name: Package the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "no signing key in the repository secrets"; exit 1; fi
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/falcon-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE"
+          version=$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' upstream/CMakeLists.txt | head -1)
+          bash upstream/android/build_apk.sh build ui-dist/index.html "Falcon-$version-$ANDROID_ABI.apk" "$version" "$GITHUB_RUN_NUMBER"
+          echo "APK_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: What was built
+        run: |
+          apk=$(ls Falcon-*.apk)
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          echo "| | |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| file | \`$apk\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| size | $(du -h "$apk" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| sha256 | \`$(sha256sum "$apk" | cut -d' ' -f1)\` |" >> "$GITHUB_STEP_SUMMARY"
+          "$tools/apksigner" verify --print-certs "$apk" | head -5 | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$apk" | grep -E 'lib/|classes.dex|assets/' | head -10
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: falcon-android-arm64
+          path: Falcon-*.apk
+          if-no-files-found: error
+
+      # The libraries unstripped: what turns a crash report's offsets back into functions and lines.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: falcon-android-arm64-symbols
+          path: build/**/libfalcon_*.so
+
+      - name: Release
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          apk=$(ls Falcon-*.apk)
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create "$TAG" "$apk" "$apk.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Falcon for Android $APK_VERSION ($ANDROID_ABI)" \
+            --notes "Unofficial Android build of Falcon $APK_VERSION, built from upstream commit $UPSTREAM_COMMIT. Falcon is by its own authors (https://github.com/$UPSTREAM_REPOSITORY); see LICENSE-Falcon.md. This APK is signed with this repository's key: later builds install over it."
