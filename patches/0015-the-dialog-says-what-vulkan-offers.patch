@@ -1,0 +1,113 @@
+--- a/src/platform/android/glfw_android.cpp
++++ b/src/platform/android/glfw_android.cpp
+@@ -24,6 +24,7 @@
+ #include <vector>
+ #include <chrono>
+ #include <condition_variable>
++#include <cstdio>
+ #include <cstdlib>
+ #include <deque>
+ #include <mutex>
+@@ -55,9 +56,32 @@
+     PFNEGLQUERYSURFACEPROC querySurface = nullptr;
+     PFNEGLGETPROCADDRESSPROC getProcAddress = nullptr;
+     PFNEGLGETERRORPROC getError = nullptr;
++    PFNEGLQUERYSTRINGPROC queryString = nullptr;
+     PFNEGLTERMINATEPROC terminate = nullptr;
+ };
+ 
++std::string& desktopGlTrace();
++std::string displayVendor();
++std::string vulkanSummary();
++
++// The line the Zink path leaves about how far it got: the failure dialog carries it, so a phone that cannot be logged into
++// still reports why.
++std::string& desktopGlTrace() {
++    static std::string trace;
++    return trace;
++}
++
++std::string graphicsDiagnostics() {
++    std::string text = desktopGlTrace();
++    if (text.empty()) text = "Zink: not attempted";
++    const char* drivers = std::getenv("LIBGL_DRIVERS_PATH");
++    text += "\nMesa driver path: ";
++    text += drivers == nullptr ? "(not set)" : drivers;
++    text += "\n";
++    text += vulkanSummary();
++    return text;
++}
++
+ // What the phone's Vulkan offers, in one line: whether an instance could be made at all and what devices it lists. Zink can do
+ // nothing without this, so when the desktop context cannot be made this sentence is the answer to "why".
+ std::string vulkanSummary() {
+@@ -138,11 +162,22 @@
+         e.querySurface = reinterpret_cast<PFNEGLQUERYSURFACEPROC>(load("eglQuerySurface"));
+         e.getProcAddress = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(load("eglGetProcAddress"));
+         e.getError = reinterpret_cast<PFNEGLGETERRORPROC>(load("eglGetError"));
++        e.queryString = reinterpret_cast<PFNEGLQUERYSTRINGPROC>(load("eglQueryString"));
+         e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
+         return e;
+     }();
+     return api;
+ }
++
++// What the display says it is: Mesa's own EGL answers with its version, the phone's with the vendor's.
++std::string displayVendor() {
++    const auto api = mesaEgl();
++    if (api.library == nullptr || api.queryString == nullptr || api.getDisplay == nullptr) return {};
++    const EGLDisplay display = api.getDisplay(EGL_DEFAULT_DISPLAY);
++    if (display == EGL_NO_DISPLAY) return {};
++    const char* vendor = api.queryString(display, EGL_VENDOR);
++    return vendor == nullptr ? std::string() : std::string(vendor);
++}
+ }  // namespace
+ 
+ #define eglGetDisplay mesaEgl().getDisplay
+@@ -408,6 +443,7 @@
+ #ifdef FALCON_ZINK
+     if (desktopGl) {
+         // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
++        desktopGlTrace() = "Zink: asking for a desktop OpenGL context";
+         for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 5}, std::pair{4, 3}, std::pair{3, 3}}) {
+             const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, major, EGL_CONTEXT_MINOR_VERSION_KHR, minor,
+                                          EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE};
+@@ -415,6 +451,11 @@
+             if (s.context != EGL_NO_CONTEXT) break;
+         }
+         if (s.context == EGL_NO_CONTEXT) {
++            char code[32] = {};
++            std::snprintf(code, sizeof(code), "0x%04x", static_cast<unsigned>(eglGetError()));
++            const std::string vendor = displayVendor();
++            desktopGlTrace() = std::string("Zink: no desktop context (eglGetError ") + code + "), display " +
++                               (vendor.empty() ? "(unknown)" : vendor);
+             falcon::android::log("Zink gave no desktop OpenGL context");
+             falcon::android::showError("The Zink build could not make a desktop OpenGL context on this phone.\n\n" + vulkanSummary() +
+                                        "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
+--- a/include/falcon/platform/android.hpp
++++ b/include/falcon/platform/android.hpp
+@@ -37,6 +37,9 @@
+ [[nodiscard]] unsigned surfaceGeneration();
+ [[nodiscard]] bool hasSurface();
+ 
++// Why a desktop OpenGL context could not be made: the Zink path's last step, Mesa's driver folder and what Vulkan lists.
++[[nodiscard]] std::string graphicsDiagnostics();
++
+ void setTouchHandler(std::function<void(int phase, int finger, double x, double y)> handler);  // phase: a Touch
+ void showKeyboard(bool show);
+ void openUrl(const std::string& url);
+--- a/src/platform/window.cpp
++++ b/src/platform/window.cpp
+@@ -234,7 +234,11 @@
+         }
+         if (handle_ == nullptr) {
+             glfwTerminate();
+-            throw std::runtime_error("no renderer could be started: " + openGlFailure + "." + tried);
++            std::string message = "no renderer could be started: " + openGlFailure + "." + tried;
++#ifdef __ANDROID__
++            message += "\n\n" + android::graphicsDiagnostics();  // (the phone has no log a player can read: the dialog is the report)
++#endif
++            throw std::runtime_error(message);
+         }
+     }
+     useDarkTitleBar(handle_);  // before the window is first shown, so the title bar never flashes light
