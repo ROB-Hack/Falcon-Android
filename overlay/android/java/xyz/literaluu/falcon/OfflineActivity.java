@@ -56,6 +56,8 @@ public final class OfflineActivity extends Activity {
     private static final String TABLES_URL =
             "https://github.com/itarqos5/Falcon/releases/download/v1.2.0/falcon-data-26.3.zip";
     private static final int ASK_STORAGE = 1;
+    private static final int ASK_GAME = 7;  // (the game's activity, so an instant return can be seen)
+    private long gameStartedAt;
 
     private LauncherView view;
     private String stageState = "Working";
@@ -929,6 +931,22 @@ public final class OfflineActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != ASK_GAME) return;
+        // The game has a process of its own: when it dies at start-up the activity comes straight back with no result and no
+        // dialog, which is exactly the report "it goes back to the launcher". The step file says how far it got.
+        final long ran = android.os.SystemClock.elapsedRealtime() - gameStartedAt;
+        final String steps = stepTail(12);
+        stepLog("0 launcher: the game came back after " + ran + " ms");
+        copyStepFileToGameFolder();
+        if (steps.contains("9 egl: the first frame")) return;
+        view.showError("Settings", "The game stopped before it could draw.",
+                "Where it stopped", steps.isEmpty() ? "Nothing was written: the app's own library did not load. " + packaging() : steps,
+                "Try again", "Close");
+    }
+
     private File defaultFolder() {
         return storageRoot();  // (the browser opens where the game's own folder is)
     }
@@ -1374,6 +1392,90 @@ public final class OfflineActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------- the start-up step file
+
+    /** Where the app writes what it is doing: the app's own files folder, which is the game process's $HOME too. */
+    private File stepFile() { return new File(getFilesDir(), "zink-startup.log"); }
+
+    /** One line, written to the disk before the next step: if the process dies, the last line is where it stopped. */
+    private void stepLog(String line) {
+        try {
+            final FileOutputStream stream = new FileOutputStream(stepFile(), true);
+            stream.write((line + "\n").getBytes("UTF-8"));
+            stream.flush();
+            stream.getFD().sync();
+            stream.close();
+        } catch (Exception ignored) {
+            // (a step file that cannot be written must not stop the app)
+        }
+    }
+
+    /** The last `lines` lines of the step file, for the dialog and the Logs page. */
+    private String stepTail(int lines) {
+        final File file = stepFile();
+        if (!file.isFile()) return "";
+        final java.util.ArrayDeque<String> tail = new java.util.ArrayDeque<String>();
+        try {
+            final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file), "UTF-8"));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.trim().isEmpty()) continue;
+                tail.addLast(line);
+                if (tail.size() > lines) tail.removeFirst();
+            }
+            reader.close();
+        } catch (Exception ignored) {
+            return "";
+        }
+        final StringBuilder text = new StringBuilder();
+        for (String kept : tail) text.append(kept).append('\n');
+        return text.toString().trim();
+    }
+
+    /** Puts a copy of the step file where the player can reach it: the game folder, beside the log and the saves. */
+    private void copyStepFileToGameFolder() {
+        final File from = stepFile();
+        if (!from.isFile()) return;
+        final File folder = gameDir();
+        if (!folder.isDirectory() && !folder.mkdirs()) return;
+        try {
+            final FileInputStream in = new FileInputStream(from);
+            final FileOutputStream out = new FileOutputStream(new File(folder, "zink-startup.log"));
+            final byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            out.flush();
+            out.close();
+            in.close();
+        } catch (Exception ignored) {
+            // (the copy is a convenience: the file is still in the app's own folder)
+        }
+    }
+
+    /**
+     * The packaging answers a silent death usually comes down to, in one line: whether the native libraries are extracted
+     * from the APK at all, where the loader looks for them, and whether the ones this build needs are there.
+     */
+    private String packaging() {
+        final StringBuilder text = new StringBuilder();
+        try {
+            final android.content.pm.ApplicationInfo info = getApplicationInfo();
+            final boolean extracted = (info.flags & android.content.pm.ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0;
+            final String dir = info.nativeLibraryDir == null ? "(none)" : info.nativeLibraryDir;
+            text.append("native libraries extracted: ").append(extracted).append(", from ").append(dir);
+            final String[] wanted = {"libfalcon_game.so", "libEGL_mesa.so", "libgallium_dri.so", "libglapi.so", "libcutils.so", "libc++_shared.so"};
+            for (String library : wanted) {
+                final File file = new File(dir, library);
+                if (!file.isFile() && ("libEGL_mesa.so".equals(library) || "libgallium_dri.so".equals(library) || "libglapi.so".equals(library))) continue;
+                text.append("; ").append(library).append(' ').append(file.isFile() ? "present" : "MISSING");
+            }
+            text.append("; abi ").append(Arrays.toString(android.os.Build.SUPPORTED_ABIS));
+        } catch (Exception e) {
+            text.append("packaging unreadable: ").append(plainReason(e));
+        }
+        return text.toString();
+    }
+
     /** The game's own log, last lines first for the screen to draw. */
     private void refreshLog() {
         final File[] candidates = {new File(gameDir(), "logs/latest.log"), new File(gameDir(), "falcon.log"),
@@ -1391,13 +1493,15 @@ public final class OfflineActivity extends Activity {
                 }
                 reader.close();
                 for (String kept : tail) text.append(kept).append('\n');
-                view.setLog(text.toString());
+                final String steps = stepTail(40);
+                view.setLog((steps.isEmpty() ? "" : "-- start-up steps --\n" + steps + "\n-- game log --\n") + text);
                 return;
             } catch (Exception ignored) {
                 // (an unreadable log is not a failure worth a dialog: the screen says there is none)
             }
         }
-        view.setLog("");
+        final String steps = stepTail(40);
+        view.setLog(steps.isEmpty() ? "" : "-- start-up steps --\n" + steps);
     }
 
     private File modsDir() { return new File(gameDir(), "mods"); }
@@ -1499,6 +1603,10 @@ public final class OfflineActivity extends Activity {
     }
 
     private void startGame(File data) {
+        // The step file is what a silent death leaves behind: start it fresh, with the packaging answers first.
+        stepLog("0 launcher: start, package " + getPackageName());
+        stepLog("0 launcher: " + packaging());
+        copyStepFileToGameFolder();
         SharedPreferences prefs = getSharedPreferences("falcon", MODE_PRIVATE);
         String uuid = prefs.getString("uuid", "");
         if (uuid.isEmpty()) {
@@ -1518,6 +1626,7 @@ public final class OfflineActivity extends Activity {
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra("token", "");
         intent.putExtra("arguments", arguments);
-        startActivity(intent);
+        gameStartedAt = android.os.SystemClock.elapsedRealtime();
+        startActivityForResult(intent, ASK_GAME);
     }
 }

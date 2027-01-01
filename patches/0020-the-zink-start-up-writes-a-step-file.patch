@@ -1,0 +1,168 @@
+diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
+index 0a9ddec..3db5591 100644
+--- a/src/platform/android/glfw_android.cpp
++++ b/src/platform/android/glfw_android.cpp
+@@ -29,11 +29,28 @@
+ #include <deque>
+ #include <mutex>
+ #include <string>
++#include <unistd.h>
+ #include <utility>
+ 
+ // Which client API the window was asked for, and so which EGL this file talks to: both builds read it.
+ namespace {
+ int g_clientApi = GLFW_OPENGL_API;
++
++// A step file the app writes before each step of its start-up, flushed to the disk and closed after every line: when the
++// process dies before it can show a dialog there is nothing else to read, and the last line says where it stopped. It lives
++// in the app's own files folder ($HOME, which android/native/game_jni.cpp sets from the activity's getFilesDir), and the
++// launcher copies it into the game folder on its next start so it can be sent.
++void zinkStep(const std::string& text) {
++    const char* home = std::getenv("HOME");
++    if (home == nullptr || *home == '\0') return;
++    const std::string path = std::string(home) + "/zink-startup.log";
++    std::FILE* file = std::fopen(path.c_str(), "a");
++    if (file == nullptr) return;
++    std::fprintf(file, "%s\n", text.c_str());
++    std::fflush(file);
++    ::fsync(::fileno(file));
++    std::fclose(file);
++}
+ }  // namespace
+ 
+ #ifdef FALCON_ZINK
+@@ -46,6 +63,8 @@ void showError(const std::string& message);  // (defined below: the app's own di
+ }
+ 
+ namespace {
++
++
+ struct MesaEgl {
+     void* library = nullptr;
+     PFNEGLGETDISPLAYPROC getDisplay = nullptr;
+@@ -149,6 +168,7 @@ MesaEgl& mesaEgl() {
+ 
+ MesaEgl& loadEgl(bool desktop) {
+     {
++        zinkStep(std::string("1 egl: loadEgl(desktop=") + (desktop ? "yes" : "no") + ")");
+         MesaEgl e;
+         if (desktop) {  // (Mesa's own settings, and only for Mesa: the phone's EGL is left alone)
+             // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
+@@ -166,20 +186,27 @@ MesaEgl& loadEgl(bool desktop) {
+                     const std::string folder = path.substr(0, slash);
+                     setenv("LIBGL_DRIVERS_PATH", folder.c_str(), 0);
+                     setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
++                    zinkStep("1 egl: Mesa's driver path " + folder);
+                 }
+             }
+         }
++        zinkStep(desktop ? "2 egl: dlopen libEGL_mesa.so" : "2 egl: dlopen libEGL.so");
+         e.library = desktop ? dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL) : nullptr;
+         if (desktop && e.library == nullptr) {
+-            __android_log_print(ANDROID_LOG_ERROR, "falcon", "this build has no Zink EGL: %s", dlerror());
++            const char* why = dlerror();
++            zinkStep(std::string("2 egl: libEGL_mesa.so did NOT load: ") + (why == nullptr ? "no reason given" : why));
++            __android_log_print(ANDROID_LOG_ERROR, "falcon", "this build has no Zink EGL: %s", why == nullptr ? "no reason given" : why);
+         }
+         if (e.library == nullptr) {  // (the phone's own EGL: the ES path, and the way back when Mesa is not there)
+             e.library = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL);
+             if (e.library == nullptr) {
+-                __android_log_print(ANDROID_LOG_ERROR, "falcon", "no EGL at all: %s", dlerror());
++                const char* why = dlerror();
++                zinkStep(std::string("2 egl: libEGL.so did NOT load: ") + (why == nullptr ? "no reason given" : why));
++                __android_log_print(ANDROID_LOG_ERROR, "falcon", "no EGL at all: %s", why == nullptr ? "no reason given" : why);
+                 return e;
+             }
+         }
++        zinkStep("2 egl: the library loaded");
+         const auto load = [&e](const char* name) { return dlsym(e.library, name); };
+         e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
+         e.initialize = reinterpret_cast<PFNEGLINITIALIZEPROC>(load("eglInitialize"));
+@@ -342,7 +369,13 @@ void adoptSurface() {
+     }
+     if (s.current != nullptr && s.context != EGL_NO_CONTEXT) {
+         s.surface = eglCreateWindowSurface(s.display, s.config, s.current, nullptr);
+-        if (s.surface == EGL_NO_SURFACE || !eglMakeCurrent(s.display, s.surface, s.surface, s.context)) log("the screen's surface could not be used");
++        zinkStep(s.surface == EGL_NO_SURFACE ? "8 egl: the window surface was NOT made" : "8 egl: the window surface was made");
++        if (s.surface == EGL_NO_SURFACE || !eglMakeCurrent(s.display, s.surface, s.surface, s.context)) {
++            zinkStep("8 egl: makeCurrent on the window FAILED");
++            log("the screen's surface could not be used");
++        } else {
++            zinkStep("8 egl: the context is current on the window");
++        }
+         eglSwapInterval(s.display, s.interval);
+         readSize();
+     }
+@@ -431,6 +464,9 @@ void glfwWindowHintString(int, const char*) {}
+ 
+ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+     auto& s = state();
++#ifdef FALCON_ZINK
++    zinkStep(std::string("1 window: asked for client api ") + std::to_string(g_clientApi));
++#endif
+     const bool noContext = g_clientApi == GLFW_NO_API;
+ #ifdef FALCON_ZINK
+     const bool desktopGl = g_clientApi == GLFW_OPENGL_API;  // (Mesa's OpenGL, through the phone's Vulkan driver)
+@@ -459,10 +495,18 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+     } else
+ #endif
+     s.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    zinkStep(s.display == EGL_NO_DISPLAY ? "4 egl: eglGetDisplay gave EGL_NO_DISPLAY" : "4 egl: eglGetDisplay gave a display");
+     if (s.display == EGL_NO_DISPLAY || !eglInitialize(s.display, nullptr, nullptr)) {
++        zinkStep("5 egl: eglInitialize FAILED");
+         falcon::android::log("EGL could not be started");
+         return nullptr;
+     }
++    zinkStep("5 egl: eglInitialize ok");
++    if (mesaEgl().queryString != nullptr) {
++        const char* version = mesaEgl().queryString(s.display, EGL_VERSION);
++        const char* vendor = mesaEgl().queryString(s.display, EGL_VENDOR);
++        zinkStep(std::string("5 egl: ") + (vendor == nullptr ? "?" : vendor) + " / " + (version == nullptr ? "?" : version));
++    }
+     EGLint count = 0;
+     const EGLint renderable =
+ #ifdef FALCON_ZINK
+@@ -475,9 +519,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+         if (eglChooseConfig(s.display, wanted, &s.config, 1, &count) && count > 0) break;
+     }
+     if (count == 0) {
++        zinkStep("6 egl: eglChooseConfig found no configuration");
+         falcon::android::log("no suitable EGL configuration");
+         return nullptr;
+     }
++    zinkStep("6 egl: eglChooseConfig ok");
+ #ifdef FALCON_ZINK
+     if (desktopGl) {
+         // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
+@@ -489,6 +535,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+             if (s.context != EGL_NO_CONTEXT) break;
+         }
+         if (s.context == EGL_NO_CONTEXT) {
++            zinkStep("7 egl: no desktop OpenGL context from Mesa");
+             char code[32] = {};
+             std::snprintf(code, sizeof(code), "0x%04x", static_cast<unsigned>(eglGetError()));
+             const std::string vendor = displayVendor();
+@@ -499,6 +546,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+                                        "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
+             return nullptr;
+         }
++        zinkStep("7 egl: a desktop OpenGL context was made");
+     } else
+ #endif
+     {
+@@ -578,7 +626,14 @@ GLFWglproc glfwGetProcAddress(const char* name) {
+ 
+ void glfwSwapBuffers(GLFWwindow*) {
+     auto& s = state();
+-    if (s.surface != EGL_NO_SURFACE) eglSwapBuffers(s.display, s.surface);
++    if (s.surface != EGL_NO_SURFACE) {
++        static bool firstFrame = true;
++        if (firstFrame) {
++            firstFrame = false;
++            zinkStep("9 egl: the first frame is being swapped");
++        }
++        eglSwapBuffers(s.display, s.surface);
++    }
+ }
+ 
+ void glfwSwapInterval(int interval) {
