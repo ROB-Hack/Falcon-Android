@@ -1,0 +1,64 @@
+diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
+index 3ededc4f..22d43c59 100644
+--- a/src/platform/android/glfw_android.cpp
++++ b/src/platform/android/glfw_android.cpp
+@@ -37,6 +37,8 @@
+ // game changes, and this file is the only place that talks to EGL. Every entry point is looked up in the app's own libEGL_mesa.so at
+ // the first use, so the ordinary build still links against, and uses, the system EGL.
+ namespace falcon::android {
++
++extern int g_clientApi;   // (defined below: which client API the window was asked for, and so which EGL to talk to)
+ void showError(const std::string& message);  // (defined below: the app's own dialog)
+ }
+ 
+@@ -127,8 +129,18 @@ std::string vulkanSummary() {
+ std::string graphicsDiagnostics() { return {}; }
+ #endif
+ 
++MesaEgl& loadEgl(bool desktop);   // (below: the one loader, for Mesa and for the phone's own EGL)
++
+ MesaEgl& mesaEgl() {
+-    static MesaEgl api = [] {
++    // Which EGL this build talks to: Mesa's when the game asked for desktop OpenGL, the phone's own otherwise. The Zink
++    // build used to send every call to Mesa, so its OpenGL ES path died with Mesa - that is the bug this replaces.
++    static MesaEgl desktopEgl = loadEgl(true);
++    static MesaEgl systemEgl = loadEgl(false);
++    return g_clientApi == GLFW_OPENGL_API ? desktopEgl : systemEgl;
++}
++
++MesaEgl& loadEgl(bool desktop) {
++    {
+         MesaEgl e;
+         // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
+         setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
+@@ -147,11 +159,16 @@ MesaEgl& mesaEgl() {
+                 setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
+             }
+         }
+-        e.library = dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL);
+-        if (e.library == nullptr) {
++        e.library = desktop ? dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL) : nullptr;
++        if (desktop && e.library == nullptr) {
+             __android_log_print(ANDROID_LOG_ERROR, "falcon", "this build has no Zink EGL: %s", dlerror());
+-            falcon::android::showError(std::string("The Zink build's own EGL library would not load: ") + dlerror());
+-            return e;
++        }
++        if (e.library == nullptr) {  // (the phone's own EGL: the ES path, and the way back when Mesa is not there)
++            e.library = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL);
++            if (e.library == nullptr) {
++                __android_log_print(ANDROID_LOG_ERROR, "falcon", "no EGL at all: %s", dlerror());
++                return e;
++            }
+         }
+         const auto load = [&e](const char* name) { return dlsym(e.library, name); };
+         e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
+@@ -170,8 +187,7 @@ MesaEgl& mesaEgl() {
+         e.queryString = reinterpret_cast<PFNEGLQUERYSTRINGPROC>(load("eglQueryString"));
+         e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
+         return e;
+-    }();
+-    return api;
++    }
+ }
+ 
+ // What the display says it is: Mesa's own EGL answers with its version, the phone's with the vendor's.

@@ -1,0 +1,16 @@
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 735e1885..961e92d4 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -294,7 +294,10 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
+             const std::string translated = tr(key);
+             // (the game's language files name OpenGL and Vulkan only: a newer API shows the name its backend gives it instead of a raw key)
+             std::string label = translated == key ? std::string(graphicsApiName(api)) : translated;
+-            if (!graphicsApiRefusal(api).empty()) label += " (unavailable)";  // (the row says so instead of the option vanishing)
++            // The row carries the refusal itself, short enough to read in a screenshot: a setting that only whispers in a
++            // tooltip leaves the player with "I tap it and nothing happens".
++            const std::string refusal = graphicsApiRefusal(api);
++            if (!refusal.empty()) label += " - unavailable: " + (refusal.size() > 48 ? refusal.substr(0, 48) + "..." : refusal);
+             labels.push_back(std::move(label));
+             tip += graphicsApiTooltip(api);
+         }
