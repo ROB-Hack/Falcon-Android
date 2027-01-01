@@ -777,7 +777,7 @@ public final class OfflineActivity extends Activity {
      * What the game-exact world generator reads: Falcon's tables, and the game's own data folder out of the client file. Without
      * the second one the generator cannot be made and the LODs stay at zero - the gate line said exactly that.
      */
-    private void ensureWorldData(File jar, File data, boolean mayDownload) throws IOException {
+    private void ensureWorldData(File jar, File data, boolean mayDownload) throws Exception {
         if (!tablesPresent(data)) {
             if (!mayDownload) throw new IOException("the data tables are not on this phone");
             status("Downloading Falcon's data tables (about 2.4 MB)…");
