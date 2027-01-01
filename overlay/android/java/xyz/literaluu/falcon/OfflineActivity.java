@@ -89,11 +89,25 @@ public final class OfflineActivity extends Activity {
                 else if (index == 3) downloadMusic();
             }
             @Override public void onSettingsChanged(String key, int value) {
+                if ("scale".equals(key)) {  // the launcher's own scale lives with the launcher, not in the game's options
+                    getSharedPreferences("falcon", MODE_PRIVATE).edit().putInt("uiScale", value).apply();
+                    return;
+                }
                 writeOption(key, value);
+            }
+            @Override public void onPickFolder() { pickFolder(); }
+            @Override public void onMusic() { downloadMusic(); }
+            @Override public void onOpenFolder(String which) { openFolder(which); }
+            @Override public void onPageChanged(int page) {
+                if (page == 3) openSettings();
+                else if (page == 1) refreshFiles();
+                else if (page == 2) view.setShaderStatus(shaderNote());
             }
         });
         setContentView(view);
         view.setCapabilities(getPackageName().endsWith(".zink"));  // (the test build can offer shader packs; the ordinary one cannot)
+        view.setUserScale(getSharedPreferences("falcon", MODE_PRIVATE).getInt("uiScale", 100));
+        view.setShaderStatus(shaderNote());  // (the test build can offer shader packs; the ordinary one cannot)
 
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
         autoplay = getIntent() != null && getIntent().getBooleanExtra("autoplay", false);
@@ -1106,6 +1120,52 @@ public final class OfflineActivity extends Activity {
         return dir;
     }
 
+    /** What the Files page says about the phone: short, true, and cheap to build. */
+    private void refreshFiles() {
+        final File root = storageRoot();
+        final File game = gameDir();
+        final long free = freeBytes();
+        final String files = check(assetsDir()) == null ? "downloaded · " + GAME_VERSION : "not downloaded yet";
+        final String sounds = soundsReady(false) ? (soundsReady(true) ? "music and discs included" : "downloaded, music and discs can be added") : "not downloaded yet";
+        final String[] rows = {
+                "Version", GAME_VERSION,
+                "Game files", files,
+                "Sound effects", sounds,
+                "World data", worldDataReady() ? "ready" : "downloads on Play",
+                "Free space", free < 0 ? "unknown" : (free / (1024 * 1024)) + " MB",
+                "Folder", root.getAbsolutePath(),
+        };
+        final String[][] pairs = new String[rows.length / 2][];
+        for (int i = 0; i < pairs.length; ++i) pairs[i] = new String[]{rows[i * 2], rows[i * 2 + 1]};
+        view.setFiles(pairs);
+        game.mkdirs();
+    }
+
+    /** Hands a folder to the phone. When no file manager answers, the path itself, so it can still be found by hand. */
+    private void openFolder(String which) {
+        final File folder = "shaders".equals(which) ? new File(gameDir(), "shaderpacks") : storageRoot();
+        folder.mkdirs();
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(Uri.parse("file://" + folder.getAbsolutePath()), "resource/folder");
+            startActivity(intent);
+            return;
+        } catch (Exception first) {
+            // most phones have no handler for a folder: say where it is
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Folder")
+                .setMessage(folder.getAbsolutePath())
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private String shaderNote() {
+        return getPackageName().endsWith(".zink")
+                ? "This test build asks the phone for desktop OpenGL through Zink. If the graphics driver takes it, Iris and OptiFine packs run; if it does not, the game falls back to the phone's own OpenGL ES."
+                : "Shader packs need desktop OpenGL. The phone's own OpenGL ES cannot run Iris or OptiFine packs, which is what the separate Zink test build is for.";
+    }
+
     private void accept(File dir) {
         File root = resolve(dir);
         if (root == null) root = resolve(new File(dir, "assets"));
@@ -1118,6 +1178,7 @@ public final class OfflineActivity extends Activity {
             @Override public void run() {
                 final boolean sounds = soundsReady(false);
                 view.setMusicAvailable(!soundsReady(true));
+                refreshFiles();
                 view.showReady("Ready", "Everything is in place.",
                         "Starts Falcon offline. No account, no sign-in.",
                         "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION + (worldDataReady() ? "" : " · world data downloads on Play"),

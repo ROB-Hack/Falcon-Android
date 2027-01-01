@@ -34,6 +34,10 @@ final class LauncherView extends View {
         void onSecondary();  // the quiet way out under it (choose a folder, or the other way out)
         void onMenu();
         void onMenuItem(int index);
+        void onPickFolder();          // Files: the folder the game files live in
+        void onMusic();               // Files: the sound effects and music
+        void onOpenFolder(String which);  // Files and Shaders: hand a folder to the phone ("game" or "shaders")
+        void onPageChanged(int page);     // the settings page loads its values when it comes forward
         void onSettingsChanged(String key, int value);  // "lods" 0/1, "distance" chunks, "real" chunks
     }
 
@@ -114,6 +118,21 @@ final class LauncherView extends View {
     private final RectF playerRect = new RectF();
     private final List<RectF> menuItems = new ArrayList<RectF>();
     private final List<RectF> settingRects = new ArrayList<RectF>();
+    // the rail: four pages, and the pill that glides to the one in front
+    private static final int PAGE_PLAY = 0, PAGE_FILES = 1, PAGE_SHADERS = 2, PAGE_SETTINGS = 3;
+    private static final String[] NAV = {"PLAY", "FILES", "SHADERS", "SETTINGS"};
+    private static final long PAGE_MS = 220;
+    private int page = PAGE_PLAY, pageFrom = PAGE_PLAY;
+    private long pageStart = -100000L;
+    private float navBarTop;
+    private final RectF[] navRects = {new RectF(), new RectF(), new RectF(), new RectF()};
+    private final RectF filesFolderRect = new RectF();
+    private final RectF filesPickRect = new RectF();
+    private final RectF filesMusicRect = new RectF();
+    private final RectF shaderFolderRect = new RectF();
+    private String[][] fileRows = new String[0][];
+    private String shaderState = "Not available on this driver.";
+    private int userScale = 100;
     private final List<String> headlineLines = new ArrayList<String>();
     private final List<String> noteLines = new ArrayList<String>();
     private final List<String> errorLines = new ArrayList<String>();
@@ -199,12 +218,29 @@ final class LauncherView extends View {
     void setCapabilities(boolean desktopGl) { this.desktopGl = desktopGl; invalidate(); }
     void setMusicAvailable(boolean available) { soundsReadyHint = available; }
     void setActions(Actions actions) { this.actions = actions; }
+    void setFiles(String[][] rows) { fileRows = rows == null ? new String[0][] : rows; invalidate(); }
+    void setShaderStatus(String text) { if (text != null) shaderState = text; invalidate(); }
+    void setUserScale(int percent) { userScale = Math.max(70, Math.min(150, percent)); invalidate(); }
+    int userScale() { return userScale; }
+    int page() { return page; }
+    void setPage(int next) {
+        if (next == page) return;
+        pageFrom = page;
+        page = next;
+        settingsOpen = page == PAGE_SETTINGS;
+        if (settingsOpen) modeBeforeSettings = mode;
+        pageStart = SystemClock.uptimeMillis();
+        transitionStart = pageStart;
+        invalidate();
+        if (actions != null) actions.onPageChanged(page);
+    }
     void toggleMenu() { menuOpen = !menuOpen; invalidate(); }
     boolean menuOpen() { return menuOpen; }
 
     void showSettings(String state, String headline, String note, boolean lodsOn, int lodDistance, int lodReal) {
         if (!settingsOpen) modeBeforeSettings = mode;
         settingsOpen = true;
+        page = PAGE_SETTINGS;
         this.state = state;
         this.headline = headline;
         this.note = note;
@@ -220,11 +256,15 @@ final class LauncherView extends View {
     private void closeSettings() {
         settingsOpen = false;
         mode = modeBeforeSettings;
-        transitionStart = SystemClock.uptimeMillis();
+        page = PAGE_PLAY;
+        pageFrom = PAGE_SETTINGS;
+        pageStart = SystemClock.uptimeMillis();
+        transitionStart = pageStart;
         invalidate();
     }
 
     private static final int[] LOD_DISTANCES = {64, 96, 128, 192};
+    private static final int[] USER_SCALES = {85, 100, 115, 130};
     private static final int[] LOD_REAL = {0, 16, 32, 48, 64};
 
     private static int cycle(int[] values, int current) {
@@ -270,9 +310,15 @@ final class LauncherView extends View {
     private void layout(int w, int h) {
         wide = w >= h * 1.35f;
         final float hDp = h / density;
-        scale = Math.max(0.72f, Math.min(1.15f, hDp / 380f));
+        scale = Math.max(0.72f, Math.min(1.15f, hDp / 380f)) * (userScale / 100f);
 
         final float margin = dpRaw(18);
+        final float barBottom = h - dpRaw(6);
+        navBarTop = barBottom - dp(54);
+        final float cell = (w - 2 * margin) / NAV.length;
+        for (int i = 0; i < NAV.length; ++i) {
+            navRects[i].set(margin + i * cell, navBarTop, margin + (i + 1) * cell, barBottom);
+        }
         if (wide) {
             railW = Math.round(w * 0.36f);
             mainX = railW + dpRaw(22);
@@ -305,7 +351,7 @@ final class LauncherView extends View {
         final float railRight = wide ? railW - dpRaw(18) : mainRight;
         if (wide) {
             playerRect.set(railLeft, h * 0.36f, railRight, h * 0.36f + dp(56));
-            final float rowsBottom = h - dpRaw(44);
+            final float rowsBottom = navBarTop - dp(8);
             shaderRowRect.set(railLeft, rowsBottom - dp(44), railRight, rowsBottom);
             lodRowRect.set(railLeft, shaderRowRect.top - dp(44), railRight, shaderRowRect.top);
             menuRect.set(mainRight - dp(58), dpRaw(16), mainRight, dpRaw(16) + dp(36));
@@ -322,11 +368,15 @@ final class LauncherView extends View {
 
         settingRects.clear();
         if (settingsOpen) {
-            for (int i = 0; i < 5; ++i) {
-                settingRects.add(new RectF(mainX, y, mainRight, y + dp(46)));
-                y += dp(46);
+            final float gap = dp(10);
+            final float tileW = (mainW - gap) / 2f;
+            settingRects.clear();
+            for (int i = 0; i < 6; ++i) {
+                final float left = mainX + (i % 2) * (tileW + gap);
+                final float tileTop = y + (i / 2) * dp(70);
+                settingRects.add(new RectF(left, tileTop, left + tileW, tileTop + dp(64)));
             }
-            y += dp(12);
+            y += 3 * dp(70) + dp(6);
             primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
             y = primaryRect.bottom;
         } else if (mode == READY) {
@@ -349,7 +399,7 @@ final class LauncherView extends View {
             y = secondaryRect.bottom;
         }
         final float blockHeight = y;
-        final float top = wide ? Math.max(dpRaw(24), (h - blockHeight) / 2f) : playerRect.bottom + dp(22);
+        final float top = wide ? Math.max(dpRaw(24), (navBarTop - dp(12) - blockHeight) / 2f) : playerRect.bottom + dp(22);
         final float shift = top;  // the action zone starts here
 
         // store the offset in the unused fields of the rects' owner: recompute the rectangles at the final place
@@ -365,11 +415,15 @@ final class LauncherView extends View {
         actionTop = top;
         settingRects.clear();
         if (settingsOpen) {
-            for (int i = 0; i < 5; ++i) {
-                settingRects.add(new RectF(mainX, y, mainRight, y + dp(46)));
-                y += dp(46);
+            final float gap = dp(10);
+            final float tileW = (mainW - gap) / 2f;
+            settingRects.clear();
+            for (int i = 0; i < 6; ++i) {
+                final float left = mainX + (i % 2) * (tileW + gap);
+                final float tileTop = y + (i / 2) * dp(70);
+                settingRects.add(new RectF(left, tileTop, left + tileW, tileTop + dp(64)));
             }
-            y += dp(12);
+            y += 3 * dp(70) + dp(6);
             primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
             y = primaryRect.bottom;
         } else if (mode == READY) {
@@ -431,14 +485,136 @@ final class LauncherView extends View {
             drawRow(canvas, shaderRowRect, 1, "SHADERS", desktopGl ? "desktop GL (test)" : "not on this driver", desktopGl);
             if (openRow == 0) drawRowNote(canvas, dpRaw(18), lodRowRect.bottom + dp(4), lodNoteLines);
             if (openRow == 1) drawRowNote(canvas, dpRaw(18), shaderRowRect.bottom + dp(4), shaderNoteLines);
-            drawFooter(canvas, dpRaw(18), railW - dpRaw(36), h);
+            drawFooter(canvas, dpRaw(18), railW - dpRaw(36), (int) navBarTop);
         } else {
             drawIdentity(canvas, mainX, dpRaw(16));
             drawPlayerRow(canvas);
-            drawFooter(canvas, mainX, mainW, h);
+            drawFooter(canvas, mainX, mainW, (int) navBarTop);
         }
-        drawMenuButton(canvas);
-        drawActionZone(canvas);
+        drawPage(canvas);
+        drawNav(canvas, w, h);
+    }
+
+    /** The page in front, sliding in from the side it was entered from, over the page it replaced. */
+    private void drawPage(Canvas canvas) {
+        final float t = ease(since(pageStart, PAGE_MS));
+        final int direction = page >= pageFrom ? 1 : -1;
+        if (page == PAGE_FILES || page == PAGE_SHADERS) {
+            final int saved = canvas.saveLayerAlpha(0f, 0f, getWidth(), navBarTop, (int) (255 * (0.25f + 0.75f * t)));
+            canvas.translate((1f - t) * dp(16) * direction, 0f);
+            if (page == PAGE_FILES) drawFiles(canvas);
+            else drawShaders(canvas);
+            canvas.restoreToCount(saved);
+        } else {
+            drawActionZone(canvas);
+        }
+    }
+
+    /** A heading over a stack of rows: the label on the left, the fact on the right, a hairline between. */
+    private float drawRows(Canvas canvas, float top, String[][] rows) {
+        float y = top;
+        for (String[] row : rows) {
+            final String label = row[0], value = row.length > 1 ? row[1] : "";
+            stroke.setColor(LINE);
+            canvas.drawLine(mainX, y + dp(42), mainRight, y + dp(42), stroke);
+            text(canvas, label.toUpperCase(), mainX, y + dp(17), LABEL + 1, MUTED, mono, 0.18f);
+            if (!value.isEmpty()) {
+                final float width = Math.min(mainW - dp(80), measure(value, DETAIL + 2, sans, 0f));
+                text(canvas, ellipsis(value, DETAIL + 2, mainW - dp(80)), mainX, y + dp(34), DETAIL + 2, TEXT, sans, 0f);
+                if (width < 0) y += 0;
+            }
+            y += dp(46);
+        }
+        stroke.setColor(LINE);
+        canvas.drawLine(mainX, y, mainRight, y, stroke);
+        return y;
+    }
+
+    private String ellipsis(String value, float size, float maxWidth) {
+        if (measure(value, size, sans, 0f) <= maxWidth) return value;
+        String cut = value;
+        while (cut.length() > 4 && measure(cut + "…", size, sans, 0f) > maxWidth) cut = cut.substring(0, cut.length() - 1);
+        return cut + "…";
+    }
+
+    private void drawHeading(Canvas canvas, String eyebrow, String title, float top) {
+        float y = top;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(RED);
+        canvas.drawRect(mainX, y, mainX + dp(26) * Math.max(0.06f, enterAmount), y + dp(2), paint);
+        y += dp(2) + dp(10);
+        text(canvas, eyebrow, mainX, y + dp(LABEL), LABEL, DIM, mono, 0.26f);
+        y += dp(LABEL) + dp(14);
+        for (String line : wrap(title, HEADLINE - 6, sans, -0.01f, mainW)) {
+            text(canvas, line, mainX, y + dp(HEADLINE - 6), HEADLINE - 6, TEXT, sans, -0.01f);
+            y += dp((HEADLINE - 6) * 1.18f);
+        }
+    }
+
+    /** Files: what the phone actually holds, and the two things he can do about it. */
+    private void drawFiles(Canvas canvas) {
+        final float start = Math.max(dpRaw(20), actionTop - dp(6));
+        drawHeading(canvas, "ON THIS PHONE", "The game files", start);
+        float y = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) * 1f + dp(12);
+        y = drawRows(canvas, y, fileRows);
+
+        final float buttonW = Math.min(mainW, dp(420));
+        filesFolderRect.set(mainX, y + dp(16), mainX + buttonW, y + dp(16) + dp(52));
+        drawButton(canvas, filesFolderRect, "OPEN THE GAME FOLDER", pressedId == 36);
+        filesPickRect.set(mainX, filesFolderRect.bottom + dp(8), mainX + buttonW, filesFolderRect.bottom + dp(8) + dp(44));
+        drawButton(canvas, filesPickRect, "USE A FOLDER I ALREADY HAVE", pressedId == 37);
+        filesMusicRect.set(mainX, filesPickRect.bottom + dp(4), mainRight, filesPickRect.bottom + dp(4) + dp(44));
+        text(canvas, soundsReadyHint ? "Add music and discs" : "Sound effects: not downloaded yet", mainX,
+                filesMusicRect.centerY() + dp(5), LINK, soundsReadyHint ? MUTED : RED_HI, sans, 0f);
+    }
+
+    /** Shaders: the honest state of this driver, and the folder the packs go in. */
+    private void drawShaders(Canvas canvas) {
+        final float start = Math.max(dpRaw(20), actionTop - dp(6));
+        drawHeading(canvas, "SHADERS", "Shader packs", start);
+        float y = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) + dp(14);
+
+        paint.setColor(PANEL);
+        final float cardH = dp(66);
+        canvas.drawRect(mainX, y, mainRight, y + cardH, paint);
+        stroke.setColor(desktopGl ? RED : LINE2);
+        canvas.drawRect(mainX, y, mainRight, y + cardH, stroke);
+        paint.setColor(desktopGl ? RED : DIM);
+        canvas.drawCircle(mainX + dp(18), y + dp(20), dp(4), paint);
+        text(canvas, desktopGl ? "DESKTOP GL AVAILABLE" : "NOT AVAILABLE HERE", mainX + dp(32), y + dp(24), LABEL + 1,
+                desktopGl ? RED_HI : MUTED, mono, 0.18f);
+        float noteY = y + dp(40);
+        for (String line : wrap(shaderState, DETAIL, sans, 0f, mainW - dp(32))) {
+            text(canvas, line, mainX + dp(16), noteY + dp(DETAIL), DETAIL, MUTED, sans, 0f);
+            noteY += dp(DETAIL * 1.5f);
+        }
+        y += Math.max(cardH, noteY - y + dp(10)) + dp(12);
+
+        shaderFolderRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(52));
+        drawButton(canvas, shaderFolderRect, "OPEN THE SHADERPACKS FOLDER", pressedId == 39);
+    }
+
+    /** The rail: four pages, the active one behind a pill that glides from the page it was to. */
+    private void drawNav(Canvas canvas, int w, int h) {
+        stroke.setColor(LINE);
+        canvas.drawLine(dpRaw(18), navBarTop - dp(1), w - dpRaw(18), navBarTop - dp(1), stroke);
+        final float t = ease(since(pageStart, PAGE_MS));
+        final float from = navRects[pageFrom].centerX();
+        final float to = navRects[page].centerX();
+        final float cx = from + (to - from) * t;
+        final float pillW = Math.min(navRects[page].width() - dp(8), dp(86));
+        final float pillH = dp(32);
+        final float pillTop = navBarTop + (navRects[0].height() - pillH) / 2f;
+        paint.setColor(0x1AF0392F);
+        canvas.drawRect(new RectF(cx - pillW / 2, pillTop, cx + pillW / 2, pillTop + pillH), paint);
+        stroke.setColor(RED);
+        canvas.drawRect(new RectF(cx - pillW / 2, pillTop, cx + pillW / 2, pillTop + pillH), stroke);
+        for (int i = 0; i < NAV.length; ++i) {
+            final boolean active = i == page;
+            final float width = measure(NAV[i], LABEL + 1, mono, 0.16f);
+            text(canvas, NAV[i], navRects[i].centerX() - width / 2, navRects[i].centerY() + dp(4), LABEL + 1,
+                    active ? TEXT : DIM, mono, 0.16f);
+        }
     }
 
     private void drawIdentity(Canvas canvas, float x, float top) {
@@ -606,30 +782,30 @@ final class LauncherView extends View {
     }
 
     private void drawSettingsRows(Canvas canvas) {
-        final String[] labels = {"PLAYER", "LODS", "LOD DISTANCE", "REAL TERRAIN", "SHADERS"};
+        final String[] labels = {"LODS", "LOD REACH", "REAL TERRAIN", "UI SCALE", "GAME FOLDER", "SHADERS"};
         final String[] values = {
-                "Player · offline",
                 lodsOn ? "on" : "off",
                 lodDistance + " chunks",
                 lodReal <= 0 ? "off" : lodReal + " chunks",
-                desktopGl ? "desktop GL (test)" : "not on this driver",
+                userScale + "%",
+                "tap to open",
+                desktopGl ? "desktop GL" : "this driver",
         };
-        final boolean[] live = {false, true, lodsOn, lodsOn, false};
-        for (int i = 0; i < settingRects.size(); ++i) {
+        final boolean[] live = {true, lodsOn, lodsOn, true, true, false};
+        for (int i = 0; i < settingRects.size() && i < labels.length; ++i) {
             final RectF rect = settingRects.get(i);
             final boolean pressed = pressedId == (30 + i);
-            if (pressed) {
-                paint.setColor(PANEL);
-                canvas.drawRect(rect, paint);
-            }
+            paint.setColor(pressed ? 0x22F0392F : PANEL);
+            canvas.drawRect(rect, paint);
             stroke.setColor(pressed ? RED : LINE);
-            canvas.drawLine(rect.left, rect.bottom, rect.right, rect.bottom, stroke);
-            text(canvas, labels[i], rect.left, rect.centerY() + dp(4), LABEL + 1, live[i] ? MUTED : DIM, mono, 0.2f);
-            final float width = measure(values[i], DETAIL + 1, sans, 0f);
-            text(canvas, values[i], rect.right - width, rect.centerY() + dp(4), DETAIL + 1, live[i] ? TEXT : DIM, sans, 0f);
-            if (i == 1) {
-                final float size = dp(16);
-                final RectF box = new RectF(rect.right - width - dp(14) - size, rect.centerY() - size / 2, rect.right - width - dp(14), rect.centerY() + size / 2);
+            canvas.drawRect(rect, stroke);
+            text(canvas, labels[i], rect.left + dp(12), rect.top + dp(20), LABEL, live[i] ? MUTED : DIM, mono, 0.18f);
+            final String value = values[i];
+            final float width = measure(value, DETAIL + 3, sans, 0f);
+            text(canvas, value, rect.right - dp(12) - width, rect.bottom - dp(14), DETAIL + 3, live[i] ? TEXT : DIM, sans, 0f);
+            if (i == 0) {  // the switch, drawn as a small box that fills when it is on
+                final float size = dp(14);
+                final RectF box = new RectF(rect.right - dp(12) - size, rect.top + dp(9), rect.right - dp(12), rect.top + dp(9) + size);
                 if (lodsOn) {
                     paint.setColor(RED);
                     canvas.drawRect(box, paint);
@@ -641,7 +817,7 @@ final class LauncherView extends View {
         }
         drawButton(canvas, primaryRect, "DONE", pressedId == 35);
         float y = primaryRect.bottom + dp(10);
-        for (String line : wrap("These are the game's own options, written before the world opens; Video Settings has the same switches.", DETAIL, sans, 0f, mainW)) {
+        for (String line : wrap("The switches that decide how far the world is drawn, written before the world opens. Everything else is in the game's own Video Settings.", DETAIL, sans, 0f, mainW)) {
             text(canvas, line, mainX, y + dp(DETAIL), DETAIL, DIM, sans, 0f);
             y += dp(DETAIL * 1.5f);
         }
@@ -772,6 +948,19 @@ final class LauncherView extends View {
     private int openRow = -1;
 
     private int hitId(float x, float y) {
+        for (int i = 0; i < navRects.length; ++i) {
+            if (navRects[i].contains(x, y)) return 40 + i;
+        }
+        if (page == PAGE_FILES) {
+            if (filesFolderRect.contains(x, y)) return 36;
+            if (filesPickRect.contains(x, y)) return 37;
+            if (filesMusicRect.contains(x, y)) return 38;
+            return 0;
+        }
+        if (page == PAGE_SHADERS) {
+            if (shaderFolderRect.contains(x, y)) return 39;
+            return 0;
+        }
         if (menuOpen) {
             for (int i = 0; i < menuItems.size(); ++i) {
                 if (menuItems.get(i).contains(x, y)) return 20 + i;
@@ -826,17 +1015,32 @@ final class LauncherView extends View {
             else if (actions != null) actions.onMenu();
         } else if (id == 35) {
             closeSettings();
-        } else if (id >= 30 && id <= 34) {
+        } else if (id >= 40) {
+            setPage(id - 40);
+        } else if (id == 36) {
+            if (actions != null) actions.onOpenFolder("game");
+        } else if (id == 37) {
+            if (actions != null) actions.onPickFolder();
+        } else if (id == 38) {
+            if (actions != null) actions.onMusic();
+        } else if (id == 39) {
+            if (actions != null) actions.onOpenFolder("shaders");
+        } else if (id >= 30 && id <= 35) {
             final int row = id - 30;
-            if (row == 1) {
+            if (row == 0) {
                 lodsOn = !lodsOn;
                 if (actions != null) actions.onSettingsChanged("lods", lodsOn ? 1 : 0);
-            } else if (row == 2 && lodsOn) {
+            } else if (row == 1 && lodsOn) {
                 lodDistance = cycle(LOD_DISTANCES, lodDistance);
                 if (actions != null) actions.onSettingsChanged("distance", lodDistance);
-            } else if (row == 3 && lodsOn) {
+            } else if (row == 2 && lodsOn) {
                 lodReal = cycle(LOD_REAL, lodReal);
                 if (actions != null) actions.onSettingsChanged("real", lodReal);
+            } else if (row == 3) {
+                userScale = cycle(USER_SCALES, userScale);
+                if (actions != null) actions.onSettingsChanged("scale", userScale);
+            } else if (row == 4) {
+                if (actions != null) actions.onOpenFolder("game");
             }
             invalidate();
         } else if (id == 1) {

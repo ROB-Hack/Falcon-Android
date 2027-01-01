@@ -163,16 +163,23 @@ jobs:
           done
           sleep 5
           "$adb" exec-out screencap -p > emulator/state-3-ready.png
-          # the two capability rows, opened, and a button held down: the screen's own answers to a finger
-          "$adb" shell input tap 1170 850
-          sleep 1
-          "$adb" exec-out screencap -p > emulator/state-5-rows.png
-          "$adb" shell input tap 1170 560
-          sleep 1
-          "$adb" shell input swipe 1170 610 1170 610 900 &
-          sleep 0.4
-          "$adb" exec-out screencap -p > emulator/state-6-pressed.png
-          wait || true
+          # the rail: each page, in the order a finger would reach it, with the glide recorded
+          "$adb" shell rm -f /sdcard/nav.mp4
+          ("$adb" shell screenrecord --time-limit 12 --bit-rate 3000000 /sdcard/nav.mp4 > /dev/null 2>&1 &)
+          "$adb" shell input tap 1499 989   # FILES
+          sleep 2
+          "$adb" exec-out screencap -p > emulator/state-5-files.png
+          "$adb" shell input tap 2059 989   # SETTINGS
+          sleep 2
+          "$adb" exec-out screencap -p > emulator/state-6-settings.png
+          "$adb" shell input tap 939 989    # SHADERS
+          sleep 2
+          "$adb" exec-out screencap -p > emulator/state-7-shaders.png
+          "$adb" shell input tap 379 989    # back to PLAY
+          sleep 2
+          "$adb" exec-out screencap -p > emulator/state-8-play.png
+          sleep 3
+          "$adb" pull /sdcard/nav.mp4 emulator/nav.mp4 > /dev/null 2>&1 || true
           "$adb" pull /sdcard/rec.mp4 emulator/recording.mp4 > /dev/null 2>&1 || true
           "$adb" shell "du -sh /data/data/xyz.literaluu.falcon/files 2>/dev/null; ls /data/data/xyz.literaluu.falcon/files/game 2>/dev/null" | tee emulator/storage.txt
           "$adb" logcat -d > emulator/logcat.txt || true
