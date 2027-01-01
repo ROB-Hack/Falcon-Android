@@ -1511,14 +1511,39 @@ public final class OfflineActivity extends Activity {
                 reader.close();
                 for (String kept : tail) text.append(kept).append('\n');
                 final String steps = stepTail(40);
-                view.setLog((steps.isEmpty() ? "" : "-- start-up steps --\n" + steps + "\n-- game log --\n") + text);
+                final String report = fileTail(new File(gameDir(), "shaderpack-report.txt"), 40);
+                view.setLog((steps.isEmpty() ? "" : "-- start-up steps --\n" + steps + "\n")
+                        + (report.isEmpty() ? "" : "-- shader pack report --\n" + report + "\n")
+                        + "-- game log --\n" + text);
                 return;
             } catch (Exception ignored) {
                 // (an unreadable log is not a failure worth a dialog: the screen says there is none)
             }
         }
         final String steps = stepTail(40);
-        view.setLog(steps.isEmpty() ? "" : "-- start-up steps --\n" + steps);
+        final String report = fileTail(new File(gameDir(), "shaderpack-report.txt"), 40);
+        view.setLog((steps.isEmpty() ? "" : "-- start-up steps --\n" + steps + "\n")
+                + (report.isEmpty() ? "" : "-- shader pack report --\n" + report));
+    }
+
+    /** The last `lines` lines of a text file in the game folder (the pack report), or empty when it is not there. */
+    private String fileTail(File file, int lines) {
+        if (!file.isFile()) return "";
+        final java.util.ArrayDeque<String> tail = new java.util.ArrayDeque<String>();
+        try {
+            final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file), "UTF-8"));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                tail.addLast(line);
+                if (tail.size() > lines) tail.removeFirst();
+            }
+            reader.close();
+        } catch (Exception ignored) {
+            return "";
+        }
+        final StringBuilder text = new StringBuilder();
+        for (String kept : tail) text.append(kept).append('\n');
+        return text.toString().trim();
     }
 
     private File modsDir() { return new File(gameDir(), "mods"); }
