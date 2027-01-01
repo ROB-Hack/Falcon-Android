@@ -1,14 +1,15 @@
-From e28e2c95bf9dbe78ac55f8df3bcdd38803140d63 Mon Sep 17 00:00:00 2001
+From 67c396286bfa8f4082aeaaf0bd8b29a43f1048e7 Mon Sep 17 00:00:00 2001
 From: c <a@b>
 Date: Fri, 1 Jan 2027 23:29:06 +0200
 Subject: [PATCH] 0029-the-debug-screen-cuts-the-tag-list
 
 ---
  include/falcon/game/game_session.hpp |  1 +
+ include/falcon/game/key_mappings.hpp |  2 +-
  src/game/game_session_debug.cpp      |  5 +++++
  src/game/game_session_f3.cpp         | 15 ++++-----------
  src/game/key_mappings.cpp            |  1 +
- 4 files changed, 11 insertions(+), 11 deletions(-)
+ 5 files changed, 12 insertions(+), 12 deletions(-)
 
 diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
 index 49028f8..0fe7576 100644
@@ -22,6 +23,19 @@ index 49028f8..0fe7576 100644
      bool showChunkBorders_ = false;  // F3 + G
      int droppedCount_ = 0;
      std::optional<BlockHit> target_;
+diff --git a/include/falcon/game/key_mappings.hpp b/include/falcon/game/key_mappings.hpp
+index ac59f23..0022783 100644
+--- a/include/falcon/game/key_mappings.hpp
++++ b/include/falcon/game/key_mappings.hpp
+@@ -64,7 +64,7 @@ void registerModKeyMappings(const std::vector<ModKeyMapping>& mappings);
+ [[nodiscard]] std::size_t totalKeyMappingCount();
+ [[nodiscard]] const KeyMappingInfo& keyMappingAt(std::size_t index);
+ 
+-inline constexpr std::size_t kKeyMappingCount = 63;
++inline constexpr std::size_t kKeyMappingCount = 64;
+ // Every action of the 26.3 client, grouped by category (the screen sorts them again by translated name).
+ [[nodiscard]] const std::array<KeyMappingInfo, kKeyMappingCount>& keyMappings();
+ // The index of the action called `name` ("key.jump") in keyMappings(); kKeyMappingCount if there is none.
 diff --git a/src/game/game_session_debug.cpp b/src/game/game_session_debug.cpp
 index 4c11c48..cf94712 100644
 --- a/src/game/game_session_debug.cpp
