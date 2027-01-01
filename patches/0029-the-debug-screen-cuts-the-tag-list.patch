@@ -1,0 +1,63 @@
+diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
+index 49028f8..0fe7576 100644
+--- a/include/falcon/game/game_session.hpp
++++ b/include/falcon/game/game_session.hpp
+@@ -1791,6 +1791,7 @@ private:
+     std::vector<int> pendingModEntityTicks_;
+     std::string modTitleOwner_, modActionBarOwner_;
+     bool showHitboxes_ = false;      // F3 + B
++    bool showAllBlockTags_ = false;  // F3 + O (the debug screen's tag list is cut to a few lines unless this is on)
+     bool showChunkBorders_ = false;  // F3 + G
+     int droppedCount_ = 0;
+     std::optional<BlockHit> target_;
+diff --git a/src/game/game_session_debug.cpp b/src/game/game_session_debug.cpp
+index 4c11c48..d2df875 100644
+--- a/src/game/game_session_debug.cpp
++++ b/src/game/game_session_debug.cpp
+@@ -186,6 +186,11 @@ bool GameSession::debugChord(int key) {
+         showChunkBorders_ = toggleDebugEntry("chunk_borders");
+         debugMessage(lang.get(showChunkBorders_ ? "debug.chunk_boundaries.on" : "debug.chunk_boundaries.off"));
+     }
++    if (keyIs("key.debug.showAllBlockTags", key)) {  // F3 + O: the debug screen's whole tag list, or only its first few
++        debugCombo_ = true;
++        showAllBlockTags_ = !showAllBlockTags_;
++        debugMessage(showAllBlockTags_ ? "all block tags are shown" : "block tags are cut to a few lines");
++    }
+     if (keyIs("key.debug.clearChat", key)) {
+         debugCombo_ = true;
+         chat_.clear();
+diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
+index dcd7ef3..bd18563 100644
+--- a/src/game/game_session_f3.cpp
++++ b/src/game/game_session_f3.cpp
+@@ -135,9 +135,17 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+         if (blockTags_) {  // (DebugEntryLookingAt: every tag that holds it)
+             if (debugTagNames_.empty()) debugTagNames_ = blockTags_->tagNames();
+             const auto index = static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y, z)).block);
++            // A block can be in dozens of tags, and every one of them on a line of its own covered half the screen: a few are
++            // shown and the rest are counted, with the whole list behind F3 + O.
++            static constexpr int kTagLines = 4;
++            int shown = 0, held = 0;
+             for (const std::string& tag : debugTagNames_) {
+-                if (blockTags_->contains(tag, index)) out.group(group, "#minecraft:" + tag);
++                if (!blockTags_->contains(tag, index)) continue;
++                ++held;
++                if (showAllBlockTags_ || shown < kTagLines) out.group(group, "#minecraft:" + tag);
++                ++shown;
+             }
++            if (shown > kTagLines && !showAllBlockTags_) out.group(group, "+" + std::to_string(shown - kTagLines) + " more tags (F3 + O)");
+         }
+     };
+ 
+diff --git a/src/game/key_mappings.cpp b/src/game/key_mappings.cpp
+index 4bd7017..6c0d800 100644
+--- a/src/game/key_mappings.cpp
++++ b/src/game/key_mappings.cpp
+@@ -121,6 +121,7 @@ const std::array<KeyMappingInfo, kKeyMappingCount> kMappings = {{
+     {"key.debug.showAdvancedTooltips", Cat::Debug, K(GLFW_KEY_H)},
+     {"key.debug.showChunkBorders", Cat::Debug, K(GLFW_KEY_G)},
+     {"key.debug.showHitboxes", Cat::Debug, K(GLFW_KEY_B)},
++    {"key.debug.showAllBlockTags", Cat::Debug, K(GLFW_KEY_O)},
+     {"key.debug.profiling", Cat::Debug, K(GLFW_KEY_L)},
+     {"key.debug.improvedTransparency", Cat::Debug, K(GLFW_KEY_X)},
+     {"key.debug.focusPause", Cat::Debug, K(GLFW_KEY_P)},
