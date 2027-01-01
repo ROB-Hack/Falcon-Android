@@ -1,5 +1,5 @@
 diff --git a/android/java/xyz/literaluu/falcon/GameActivity.java b/android/java/xyz/literaluu/falcon/GameActivity.java
-index 3c49929..a69337a 100644
+index 3c49929b..a69337a1 100644
 --- a/android/java/xyz/literaluu/falcon/GameActivity.java
 +++ b/android/java/xyz/literaluu/falcon/GameActivity.java
 @@ -284,6 +284,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
@@ -48,7 +48,7 @@ index 3c49929..a69337a 100644
          ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
          clipboard.setPrimaryClip(ClipData.newPlainText("Falcon", new String(text, StandardCharsets.UTF_8)));
 diff --git a/src/platform/dialog.cpp b/src/platform/dialog.cpp
-index 2cd545b..9227722 100644
+index 2cd545b1..92277225 100644
 --- a/src/platform/dialog.cpp
 +++ b/src/platform/dialog.cpp
 @@ -74,10 +74,11 @@ void attachParentConsole() {

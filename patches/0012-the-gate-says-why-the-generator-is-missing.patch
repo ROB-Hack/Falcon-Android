@@ -1,67 +1,18 @@
-diff --git a/src/game/game_session.cpp b/src/game/game_session.cpp
-index 6c07f95..6523805 100644
---- a/src/game/game_session.cpp
-+++ b/src/game/game_session.cpp
-@@ -197,20 +197,34 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
- 
- // The game-exact world generator for this world's type (normal, amplified), or null for Superflat and when the game's
- // data cannot be read (the simple built-in terrain is used then).
-+namespace {
-+// The last reason the game-exact generator could not be made (see lastWorldGeneratorError).
-+std::string& generatorErrorText() {
-+    static std::string text;
-+    return text;
-+}
-+}  // namespace
-+
- std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::filesystem::path& dataDir, const BlockRegistry& registry, const LevelInfo& info) {
-+    generatorErrorText().clear();
-     if (info.remote) return nullptr;  // (a server makes the world)
-     const char* preset = worldgen::worldPresetFor(info.style);
--    if (preset == nullptr) return nullptr;
-+    if (preset == nullptr) {
-+        generatorErrorText() = "this world's type has no preset";
-+        return nullptr;
-+    }
-     worldgen::GeneratorOptions options;
-     std::string error;
-     if (!worldgen::loadWorldPreset(dataDir, preset, options, error)) {
-         falcon::log::line("world preset %s unreadable (%s): using the simple terrain\n", preset, error.c_str());
-+        generatorErrorText() = "world preset " + std::string(preset) + " unreadable: " + error;
-         return nullptr;
-     }
-     options.dataPacks = dataDir.parent_path().filename() == "datapacks";  // (the merged tree of worldDataRoot)
-     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataDir, registry, info.seed, error, options);
-     if (!generator) {
-         falcon::log::line("the world generator could not start (%s): using the simple terrain\n", error.c_str());
-+        generatorErrorText() = "the world generator could not start: " + error;
-         return nullptr;
-     }
-     // After the terrain and its surface: the game's caves and canyons, and the ores (see worldgen/underground.hpp).
-@@ -222,6 +236,11 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
- 
- }  // namespace
- 
-+namespace session {
-+// The reason the game-exact generator could not be made, for the debug screen (declared in game_session_internal.hpp).
-+const std::string& lastWorldGeneratorError() { return generatorErrorText(); }
-+}  // namespace session
-+
- // The game's data for this world: its own, with the data packs the world has on laid over it (no pack: the game's folder
- // itself, nothing built). Every loader of this session reads through this one root, so the world generation, the loot tables,
- // the tags, the advancements and the rest all see the packs.
-diff --git a/src/game/game_session_internal.hpp b/src/game/game_session_internal.hpp
-index 92e0fe4..062e9b4 100644
---- a/src/game/game_session_internal.hpp
-+++ b/src/game/game_session_internal.hpp
-@@ -176,6 +176,10 @@ inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y,
-     g.useFont({});
- }
- 
-+// Why the game-exact world generator (the one the distant LODs read) could not be made, in the words of the failure, so the
-+// debug screen can say it instead of only "the generator is not there".
-+const std::string& lastWorldGeneratorError();
-+
- }  // namespace session
- using namespace session;
- }  // namespace falcon
+diff --git a/src/game/game_session_render.cpp b/src/game/game_session_render.cpp
+index 7c023d3c..a0ed5c50 100644
+--- a/src/game/game_session_render.cpp
++++ b/src/game/game_session_render.cpp
+@@ -616,6 +616,13 @@ std::vector<std::string> GameSession::debugLines() const {
+             lines.push_back(format("LOD gate: renderer %s, asked %s, world generator %s, allowed %s, wanted %d, jobs %ld, workers %d",
+                                    lod.created ? "made" : "NOT MADE", lod.requested ? "on" : "off", lod.generator ? "yes" : "NO",
+                                    lod.allowed ? "yes" : "no", lod.wantedTiles, lod.jobs, lod.workers));
++            if (!lod.generator) {
++                // The LODs read the game-exact generator; without it the game draws its simple terrain and makes no LOD object at
++                // all. The line after this one is the reason, in the words the failure gave (a preset that would not parse, a
++                // generator that would not start), so the screen answers instead of leaving the question open.
++                const std::string& why = lastWorldGeneratorError();
++                lines.push_back(format("LOD gate: %s", why.empty() ? "this world has no game-exact generator" : why.c_str()));
++            }
+         } else {
+             const double realPercent = lod.totalColumnsDrawn > 0 ? 100.0 * static_cast<double>(lod.realColumnsDrawn) / static_cast<double>(lod.totalColumnsDrawn) : 0.0;
+             lines.push_back(format("LODs: %d tiles drawn of %d (%d building), %d levels, %.1f MB", lod.tilesDrawn, lod.tilesLoaded, lod.tilesBuilding, lod.levels, lod.megabytes));

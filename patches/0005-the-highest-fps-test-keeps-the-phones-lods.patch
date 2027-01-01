@@ -1,5 +1,5 @@
 diff --git a/src/game/fps_test.cpp b/src/game/fps_test.cpp
-index 277d814..94ea21f 100644
+index 277d814e..94ea21f3 100644
 --- a/src/game/fps_test.cpp
 +++ b/src/game/fps_test.cpp
 @@ -32,7 +32,11 @@ void applyLowest(GameOptions& o) {

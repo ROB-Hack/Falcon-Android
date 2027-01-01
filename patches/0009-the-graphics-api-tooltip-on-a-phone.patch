@@ -1,5 +1,5 @@
 diff --git a/src/gfx/graphics_api.cpp b/src/gfx/graphics_api.cpp
-index 865a8e0..9dbcf97 100644
+index 865a8e0b..9dbcf97f 100644
 --- a/src/gfx/graphics_api.cpp
 +++ b/src/gfx/graphics_api.cpp
 @@ -110,6 +110,16 @@ std::string graphicsApiTooltip(GraphicsApi api) {

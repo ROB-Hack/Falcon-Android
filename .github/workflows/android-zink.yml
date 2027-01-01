@@ -18,7 +18,7 @@ permissions:
 
 env:
   UPSTREAM_REPOSITORY: itarqos5/Falcon
-  UPSTREAM_COMMIT: e9303b45d1e81d009797245c45040ea67eac2370
+  UPSTREAM_COMMIT: d72f3bd
   OPENSSL_VERSION: 3.5.4
   OPENSSL_SHA256: 967311f84955316969bdb1d8d4b983718ef42338639c621ec4c34fddef355e99
   MESA_PLUGIN_URL: https://github.com/GoyDevv/IronizedZink/releases/download/v1.1.0/Ironized-Zink-v1.1.0.apk

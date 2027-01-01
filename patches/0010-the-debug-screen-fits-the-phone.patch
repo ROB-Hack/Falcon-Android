@@ -1,8 +1,8 @@
 diff --git a/src/game/game_session_render.cpp b/src/game/game_session_render.cpp
-index a377d42..fc61397 100644
+index df1180f2..7c023d3c 100644
 --- a/src/game/game_session_render.cpp
 +++ b/src/game/game_session_render.cpp
-@@ -675,7 +675,24 @@ std::vector<std::string> GameSession::debugLinesRight() const {
+@@ -687,7 +687,24 @@ std::vector<std::string> GameSession::debugLinesRight() const {
  // "..." so the two columns never write over each other.
  void GameSession::drawDebugScreen(GuiGraphics& g, int guiWidth) {
      refreshSystemLines();

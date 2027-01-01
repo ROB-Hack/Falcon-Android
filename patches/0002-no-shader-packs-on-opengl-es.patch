@@ -1,5 +1,5 @@
 diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
-index e1b94f4..21c0557 100644
+index e1b94f4b..21c05578 100644
 --- a/src/game/options_video_screens.cpp
 +++ b/src/game/options_video_screens.cpp
 @@ -1,6 +1,7 @@
@@ -22,7 +22,7 @@ index e1b94f4..21c0557 100644
      }
      // The empty id is "no pack": it must be handled before the lookup, or turning packs off would say
 diff --git a/src/gfx/backend_opengl.cpp b/src/gfx/backend_opengl.cpp
-index e52b42f..312d89d 100644
+index e52b42f6..312d89d6 100644
 --- a/src/gfx/backend_opengl.cpp
 +++ b/src/gfx/backend_opengl.cpp
 @@ -23,7 +23,9 @@ GfxBackendCaps capsForImport() {

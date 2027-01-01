@@ -1,6 +1,8 @@
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 2d138ce7..735e1885 100644
 --- a/src/game/options_video_screens.cpp
 +++ b/src/game/options_video_screens.cpp
-@@ -1345,7 +1345,13 @@
+@@ -1345,7 +1345,13 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
  
              const int value = option->read(m.pending);
              const std::uint32_t textColor = enabled ? kWhite : 0xFFA0A0A0u;

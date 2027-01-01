@@ -1,5 +1,5 @@
 diff --git a/include/falcon/render/lod_renderer.hpp b/include/falcon/render/lod_renderer.hpp
-index de3fed5..dd5256b 100644
+index de3fed5e..dd5256bc 100644
 --- a/include/falcon/render/lod_renderer.hpp
 +++ b/include/falcon/render/lod_renderer.hpp
 @@ -72,6 +72,14 @@ struct LodStats {
@@ -18,10 +18,10 @@ index de3fed5..dd5256b 100644
      long jobCount = 0;
      int workers = 0;  // how many threads the pool gives the LODs just now
 diff --git a/include/falcon/render/world_renderer.hpp b/include/falcon/render/world_renderer.hpp
-index 77846df..a1bdb16 100644
+index cdf90a6a..56eff87b 100644
 --- a/include/falcon/render/world_renderer.hpp
 +++ b/include/falcon/render/world_renderer.hpp
-@@ -242,7 +242,14 @@ public:
+@@ -258,7 +258,14 @@ public:
      // Levels of detail beyond the loaded chunks (render/lod_renderer.hpp): call every frame with the options. Only a world this client generates itself has them (not a
      // server's: its terrain is not known here).
      void setLods(const LodSettings& settings);
@@ -38,7 +38,7 @@ index 77846df..a1bdb16 100644
      // write them. Reading always works: a test run still gets a fast second visit.
      void setLodStore(const std::filesystem::path& worldDirectory);
 diff --git a/src/render/lod_renderer.cpp b/src/render/lod_renderer.cpp
-index 87a811f..54700f3 100644
+index 87a811f7..54700f3f 100644
 --- a/src/render/lod_renderer.cpp
 +++ b/src/render/lod_renderer.cpp
 @@ -2424,6 +2424,8 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload

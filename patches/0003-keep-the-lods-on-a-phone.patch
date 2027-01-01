@@ -1,8 +1,8 @@
 diff --git a/src/client.cpp b/src/client.cpp
-index 1b65a4d..531dd52 100644
+index c95e16b4..1bf93dea 100644
 --- a/src/client.cpp
 +++ b/src/client.cpp
-@@ -383,11 +383,40 @@ int Client::run() {
+@@ -384,11 +384,40 @@ int Client::run() {
          VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
          gameOptions.renderDistance = 6;
      }

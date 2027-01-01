@@ -1,5 +1,5 @@
 diff --git a/android/build_apk.sh b/android/build_apk.sh
-index d2501ff..e540cb4 100755
+index d2501ff0..e540cb41 100755
 --- a/android/build_apk.sh
 +++ b/android/build_apk.sh
 @@ -21,6 +21,8 @@ mkdir -p "$work/res/drawable-nodpi" "$work/assets" "$work/classes" "$work/dex" "

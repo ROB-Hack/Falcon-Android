@@ -1,3 +1,19 @@
+diff --git a/include/falcon/platform/android.hpp b/include/falcon/platform/android.hpp
+index 75e5275b..230cdcc3 100644
+--- a/include/falcon/platform/android.hpp
++++ b/include/falcon/platform/android.hpp
+@@ -37,6 +37,9 @@ void setHost(Host host);
+ [[nodiscard]] unsigned surfaceGeneration();
+ [[nodiscard]] bool hasSurface();
+ 
++// Why a desktop OpenGL context could not be made: the Zink path's last step, Mesa's driver folder and what Vulkan lists.
++[[nodiscard]] std::string graphicsDiagnostics();
++
+ void setTouchHandler(std::function<void(int phase, int finger, double x, double y)> handler);  // phase: a Touch
+ void showKeyboard(bool show);
+ void openUrl(const std::string& url);
+diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
+index b49099de..3ededc4f 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
 @@ -24,6 +24,7 @@
@@ -8,7 +24,7 @@
  #include <cstdlib>
  #include <deque>
  #include <mutex>
-@@ -55,9 +56,32 @@
+@@ -55,9 +56,32 @@ struct MesaEgl {
      PFNEGLQUERYSURFACEPROC querySurface = nullptr;
      PFNEGLGETPROCADDRESSPROC getProcAddress = nullptr;
      PFNEGLGETERRORPROC getError = nullptr;
@@ -41,7 +57,7 @@
  // What the phone's Vulkan offers, in one line: whether an instance could be made at all and what devices it lists. Zink can do
  // nothing without this, so when the desktop context cannot be made this sentence is the answer to "why".
  std::string vulkanSummary() {
-@@ -98,6 +122,11 @@
+@@ -98,6 +122,11 @@ std::string vulkanSummary() {
  #endif
  }
  
@@ -53,7 +69,7 @@
  MesaEgl& mesaEgl() {
      static MesaEgl api = [] {
          MesaEgl e;
-@@ -138,11 +167,22 @@
+@@ -138,11 +167,22 @@ MesaEgl& mesaEgl() {
          e.querySurface = reinterpret_cast<PFNEGLQUERYSURFACEPROC>(load("eglQuerySurface"));
          e.getProcAddress = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(load("eglGetProcAddress"));
          e.getError = reinterpret_cast<PFNEGLGETERRORPROC>(load("eglGetError"));
@@ -76,7 +92,7 @@
  }  // namespace
  
  #define eglGetDisplay mesaEgl().getDisplay
-@@ -408,6 +448,7 @@
+@@ -408,6 +448,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
  #ifdef FALCON_ZINK
      if (desktopGl) {
          // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
@@ -84,7 +100,7 @@
          for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 5}, std::pair{4, 3}, std::pair{3, 3}}) {
              const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, major, EGL_CONTEXT_MINOR_VERSION_KHR, minor,
                                           EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE};
-@@ -415,6 +456,11 @@
+@@ -415,6 +456,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
              if (s.context != EGL_NO_CONTEXT) break;
          }
          if (s.context == EGL_NO_CONTEXT) {
@@ -96,21 +112,11 @@
              falcon::android::log("Zink gave no desktop OpenGL context");
              falcon::android::showError("The Zink build could not make a desktop OpenGL context on this phone.\n\n" + vulkanSummary() +
                                         "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
---- a/include/falcon/platform/android.hpp
-+++ b/include/falcon/platform/android.hpp
-@@ -37,6 +37,9 @@
- [[nodiscard]] unsigned surfaceGeneration();
- [[nodiscard]] bool hasSurface();
- 
-+// Why a desktop OpenGL context could not be made: the Zink path's last step, Mesa's driver folder and what Vulkan lists.
-+[[nodiscard]] std::string graphicsDiagnostics();
-+
- void setTouchHandler(std::function<void(int phase, int finger, double x, double y)> handler);  // phase: a Touch
- void showKeyboard(bool show);
- void openUrl(const std::string& url);
+diff --git a/src/platform/window.cpp b/src/platform/window.cpp
+index 2767ebd7..3bc15639 100644
 --- a/src/platform/window.cpp
 +++ b/src/platform/window.cpp
-@@ -234,7 +234,12 @@
+@@ -234,7 +234,12 @@ Window::Window(int width, int height, const std::string& title, bool background,
          }
          if (handle_ == nullptr) {
              glfwTerminate();

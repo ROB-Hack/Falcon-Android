@@ -1,8 +1,8 @@
 diff --git a/android/build_apk.sh b/android/build_apk.sh
-index d2501ff..11c9a58 100755
+index e540cb41..927b61e0 100755
 --- a/android/build_apk.sh
 +++ b/android/build_apk.sh
-@@ -28,8 +28,15 @@ for library in libfalcon_game.so libfalcon_launcher.so; do
+@@ -30,8 +30,15 @@ for library in libfalcon_game.so libfalcon_launcher.so; do
  done
  
  "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"

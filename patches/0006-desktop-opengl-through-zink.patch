@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0cfac88..33091ba 100644
+index e0690806..8ee20a6c 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -402,6 +402,13 @@ add_library(falcon_base
+@@ -405,6 +405,13 @@ add_library(falcon_base
  if(ANDROID)
      target_sources(falcon_base PRIVATE src/platform/android/glfw_android.cpp)
      target_link_libraries(falcon_base PUBLIC EGL GLESv3 android log)
@@ -17,7 +17,7 @@ index 0cfac88..33091ba 100644
  if(WIN32)
      target_link_libraries(falcon_base PRIVATE windowscodecs)  # the system's picture codecs, for the WebP pictures Modrinth serves
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 86501c1..b49099d 100644
+index 86501c19..b49099de 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
 @@ -19,11 +19,147 @@
