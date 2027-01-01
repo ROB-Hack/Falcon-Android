@@ -1,0 +1,67 @@
+diff --git a/android/java/xyz/literaluu/falcon/GameActivity.java b/android/java/xyz/literaluu/falcon/GameActivity.java
+index 3c49929..a69337a 100644
+--- a/android/java/xyz/literaluu/falcon/GameActivity.java
++++ b/android/java/xyz/literaluu/falcon/GameActivity.java
+@@ -284,6 +284,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
+     void openUrl(byte[] url) {
+         String address = new String(url, StandardCharsets.UTF_8);
+         runOnUiThread(() -> {
++            if (address.startsWith("file://")) {
++                openFolder(address.substring("file://".length()));
++                return;
++            }
+             try {
+                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
+             } catch (ActivityNotFoundException e) {
+@@ -292,6 +296,33 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
+         });
+     }
+ 
++    /** A folder, in whatever file manager the phone has; when none answers, the path itself, so it can be typed in by hand. */
++    private void openFolder(String path) {
++        java.io.File folder = new java.io.File(path);
++        folder.mkdirs();
++        Intent intent = new Intent(Intent.ACTION_VIEW);
++        intent.setDataAndType(Uri.parse("file://" + folder.getAbsolutePath()), "resource/folder");
++        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++        try {
++            startActivity(intent);
++            return;
++        } catch (ActivityNotFoundException | SecurityException first) {
++            // Most phones have no "resource/folder" handler: a file manager that takes a directory URI is the second try.
++            try {
++                Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
++                startActivity(fallback);
++                return;
++            } catch (ActivityNotFoundException | SecurityException second) {
++                // neither: say where the folder is
++            }
++        }
++        new AlertDialog.Builder(this)
++                .setTitle("Folder")
++                .setMessage(folder.getAbsolutePath())
++                .setPositiveButton("OK", null)
++                .show();
++    }
++
+     void setClipboard(byte[] text) {
+         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+         clipboard.setPrimaryClip(ClipData.newPlainText("Falcon", new String(text, StandardCharsets.UTF_8)));
+diff --git a/src/platform/dialog.cpp b/src/platform/dialog.cpp
+index 2cd545b..9227722 100644
+--- a/src/platform/dialog.cpp
++++ b/src/platform/dialog.cpp
+@@ -74,10 +74,11 @@ void attachParentConsole() {
+     std::freopen("CONOUT$", "w", stderr);
+ }
+ #elif defined(__ANDROID__)
+-// No message box from native code and no file manager to hand a folder to: the message goes to the log, and the app opens web addresses.
++// No message box from native code: the message goes to the log. Web addresses and folders are handed to the app, which knows
++// what the phone can open (a file manager, or the path in a dialog when none answers).
+ void showErrorDialog(const std::string& title, const std::string& message) { android::showError(title + ": " + message); }
+ 
+-void openFolderInFileManager(const std::string&) {}
++void openFolderInFileManager(const std::string& path) { android::openUrl("file://" + path); }
+ 
+ bool openWebAddress(const std::string& url) {
+     if (!isWebAddress(url)) return false;
