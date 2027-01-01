@@ -1,5 +1,5 @@
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 0a9ddec..3db5591 100644
+index 0a9ddec..baaf51d 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
 @@ -29,11 +29,28 @@
@@ -103,7 +103,7 @@ index 0a9ddec..3db5591 100644
      const bool noContext = g_clientApi == GLFW_NO_API;
  #ifdef FALCON_ZINK
      const bool desktopGl = g_clientApi == GLFW_OPENGL_API;  // (Mesa's OpenGL, through the phone's Vulkan driver)
-@@ -459,10 +495,18 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -459,10 +495,17 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
      } else
  #endif
      s.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -114,15 +114,14 @@ index 0a9ddec..3db5591 100644
          return nullptr;
      }
 +    zinkStep("5 egl: eglInitialize ok");
-+    if (mesaEgl().queryString != nullptr) {
-+        const char* version = mesaEgl().queryString(s.display, EGL_VERSION);
-+        const char* vendor = mesaEgl().queryString(s.display, EGL_VENDOR);
-+        zinkStep(std::string("5 egl: ") + (vendor == nullptr ? "?" : vendor) + " / " + (version == nullptr ? "?" : version));
++    if (const char* version = eglQueryString(s.display, EGL_VERSION); version != nullptr) {
++        const char* vendor = eglQueryString(s.display, EGL_VENDOR);
++        zinkStep(std::string("5 egl: ") + (vendor == nullptr ? "?" : vendor) + " / " + version);
 +    }
      EGLint count = 0;
      const EGLint renderable =
  #ifdef FALCON_ZINK
-@@ -475,9 +519,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -475,9 +518,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
          if (eglChooseConfig(s.display, wanted, &s.config, 1, &count) && count > 0) break;
      }
      if (count == 0) {
@@ -134,7 +133,7 @@ index 0a9ddec..3db5591 100644
  #ifdef FALCON_ZINK
      if (desktopGl) {
          // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
-@@ -489,6 +535,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -489,6 +534,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
              if (s.context != EGL_NO_CONTEXT) break;
          }
          if (s.context == EGL_NO_CONTEXT) {
@@ -142,7 +141,7 @@ index 0a9ddec..3db5591 100644
              char code[32] = {};
              std::snprintf(code, sizeof(code), "0x%04x", static_cast<unsigned>(eglGetError()));
              const std::string vendor = displayVendor();
-@@ -499,6 +546,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -499,6 +545,7 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
                                         "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
              return nullptr;
          }
@@ -150,7 +149,7 @@ index 0a9ddec..3db5591 100644
      } else
  #endif
      {
-@@ -578,7 +626,14 @@ GLFWglproc glfwGetProcAddress(const char* name) {
+@@ -578,7 +625,14 @@ GLFWglproc glfwGetProcAddress(const char* name) {
  
  void glfwSwapBuffers(GLFWwindow*) {
      auto& s = state();
