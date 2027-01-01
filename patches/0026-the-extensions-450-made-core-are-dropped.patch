@@ -1,0 +1,159 @@
+diff --git a/include/falcon/vulkan/pack_glsl.hpp b/include/falcon/vulkan/pack_glsl.hpp
+index b310440..b61baee 100644
+--- a/include/falcon/vulkan/pack_glsl.hpp
++++ b/include/falcon/vulkan/pack_glsl.hpp
+@@ -3,6 +3,7 @@
+ #include "falcon/shaderpacks/iris_programs.hpp"
+ 
+ #include <cstddef>
++#include <set>
+ #include <string>
+ #include <vector>
+ #include <vector>
+@@ -21,11 +22,13 @@ struct PackProgramCheck {
+ };
+ 
+ // Every stage of every program of `pack`, in the order Iris runs them.
+-[[nodiscard]] std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
++[[nodiscard]] std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack,
++                                                                std::set<std::string>& droppedExtensions);
+ 
+ // The report as the game folder keeps it (shaderpack-report.txt) and the Shaders page shows it. `files` is every file the pack
+ // was found to hold: a pack with no programs found lists them, so "0 of 0" says why instead of leaving it to guesswork.
+ [[nodiscard]] std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<std::string>& files,
++                                            const std::set<std::string>& droppedExtensions,
+                                             const std::vector<PackProgramCheck>& checks);
+ 
+ }  // namespace falcon::vk
+diff --git a/src/client.cpp b/src/client.cpp
+index f5037eb..30c5e89 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -78,6 +78,7 @@
+ #include <chrono>
+ #include <filesystem>
+ #include <fstream>
++#include <set>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -797,14 +798,15 @@ int Client::run() {
+             // turned into SPIR-V by glslang (src/vulkan/pack_glsl.cpp) and the result goes to the game folder for the Shaders
+             // page. This is the pack path's first step on this renderer, and the report is what says where it stands.
+             if (const ShaderPackInfo* candidate = shaderPacks.find(id); candidate != nullptr) {
+-                const std::vector<vk::PackProgramCheck> checks = vk::compilePackPrograms(shaderPacks, *candidate);
++                std::set<std::string> dropped;
++                const std::vector<vk::PackProgramCheck> checks = vk::compilePackPrograms(shaderPacks, *candidate, dropped);
+                 std::size_t compiled = 0;
+                 for (const vk::PackProgramCheck& check : checks) {
+                     if (check.ok) ++compiled;
+                 }
+                 std::error_code ignored;
+                 std::ofstream(gameDir / "shaderpack-report.txt", std::ios::trunc)
+-                        << vk::packProgramReport(*candidate, shaderPacks.shaderFiles(*candidate), checks);
++                        << vk::packProgramReport(*candidate, shaderPacks.shaderFiles(*candidate), dropped, checks);
+                 falcon::log::line("shaders: '%s' on Vulkan: %zu of %zu stages compile to SPIR-V (shaderpack-report.txt)\n", id.c_str(), compiled,
+                                   checks.size());
+                 // The first few failures go to the log as well: on a phone the note on the page is one line, and the log is
+diff --git a/src/vulkan/pack_glsl.cpp b/src/vulkan/pack_glsl.cpp
+index 9d11abb..9d18ddd 100644
+--- a/src/vulkan/pack_glsl.cpp
++++ b/src/vulkan/pack_glsl.cpp
+@@ -25,9 +25,28 @@ std::string firstLine(const std::string& log) {
+     return end == std::string::npos ? log : log.substr(0, end);
+ }
+ 
++// The extensions a pack asks for that are core in GLSL 450, which is what Vulkan compiles: asking for them again is refused
++// ("extension not supported"), so the line is dropped rather than handed on. Only these names, and only their `#extension`
++// lines: anything else the pack asks for goes to the compiler untouched.
++bool coreIn450(const std::string& name) {
++    static const std::set<std::string> kCore = {
++        "GL_ARB_arrays_of_arrays",        "GL_ARB_shading_language_420pack",     "GL_ARB_explicit_attrib_location",
++        "GL_ARB_explicit_uniform_location","GL_ARB_texture_gather",              "GL_ARB_gpu_shader5",
++        "GL_ARB_shader_texture_lod",      "GL_EXT_shader_texture_lod",           "GL_ARB_shader_image_load_store",
++        "GL_ARB_shader_image_size",       "GL_ARB_shader_storage_buffer_object", "GL_ARB_compute_shader",
++        "GL_ARB_uniform_buffer_object",   "GL_ARB_texture_cube_map_array",       "GL_ARB_shader_atomic_counters",
++        "GL_ARB_shading_language_packing","GL_ARB_texture_multisample",          "GL_ARB_viewport_array",
++        "GL_ARB_draw_buffers",            "GL_EXT_gpu_shader4",                  "GL_ARB_separate_shader_objects",
++        "GL_ARB_texture_query_lod",       "GL_ARB_derivative_control",           "GL_ARB_sample_shading",
++        "GL_ARB_texture_query_levels",    "GL_ARB_shader_bit_encoding",          "GL_ARB_shader_precision",
++    };
++    return kCore.count(name) != 0;
++}
++
+ // The source with one `#version 450` line in front: a pack's program is written for GL 330 (the OpenGL path hands it over that
+-// way), and Vulkan GLSL is 450. Everything else in the source is left as the pack and irisProgramSource wrote it.
+-std::string asVulkanSource(const std::string& source) {
++// way), and Vulkan GLSL is 450. The `#extension` lines for what 450 made core are dropped, and `dropped` keeps their names so
++// the report can say what was taken out. Everything else is left as the pack and irisProgramSource wrote it.
++std::string asVulkanSource(const std::string& source, std::set<std::string>& dropped) {
+     std::string body;
+     std::size_t at = 0;
+     while (at < source.size()) {
+@@ -39,17 +58,27 @@ std::string asVulkanSource(const std::string& source) {
+             at = stop;  // (the pack's own version line: ours goes first)
+             continue;
+         }
++        if (first != std::string::npos && line.compare(first, 10, "#extension") == 0) {
++            const std::size_t nameAt = line.find_first_not_of(" \t", first + 10);
++            const std::size_t nameEnd = nameAt == std::string::npos ? std::string::npos : line.find_first_of(" \t:", nameAt);
++            const std::string name = nameAt == std::string::npos ? std::string() : line.substr(nameAt, nameEnd == std::string::npos ? std::string::npos : nameEnd - nameAt);
++            if (coreIn450(name)) {
++                dropped.insert(name);
++                at = stop;
++                continue;
++            }
++        }
+         body += line;
+         at = stop;
+     }
+     return "#version 450\n" + body;
+ }
+ 
+-bool compileStage(const std::string& source, bool vertex, std::vector<unsigned int>& spirv, std::string& error) {
++bool compileStage(const std::string& source, bool vertex, std::vector<unsigned int>& spirv, std::string& error, std::set<std::string>& dropped) {
+     static std::once_flag once;
+     std::call_once(once, [] { glslang::InitializeProcess(); });
+     const EShLanguage stage = vertex ? EShLangVertex : EShLangFragment;
+-    const std::string vulkanSource = asVulkanSource(source);
++    const std::string vulkanSource = asVulkanSource(source, dropped);
+     const char* text = vulkanSource.c_str();
+     const char* name = vertex ? "vertex" : "fragment";
+     glslang::TShader shader(stage);
+@@ -83,7 +112,7 @@ bool compileStage(const std::string& source, bool vertex, std::vector<unsigned i
+ 
+ }  // namespace
+ 
+-std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
++std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack, std::set<std::string>& dropped) {
+     std::vector<PackProgramCheck> checks;
+     for (const IrisProgram& program : readIrisPrograms(packs, pack)) {
+         const std::string fragment = irisProgramSource(program, false, program.sprite);
+@@ -93,7 +122,7 @@ std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, cons
+             check.program = program.name;
+             check.stage = isVertex ? "vertex" : "fragment";
+             std::vector<unsigned int> spirv;
+-            check.ok = compileStage(isVertex ? vertex : fragment, isVertex, spirv, check.error);
++            check.ok = compileStage(isVertex ? vertex : fragment, isVertex, spirv, check.error, dropped);
+             check.words = spirv.size();
+             checks.push_back(std::move(check));
+         }
+@@ -102,7 +131,7 @@ std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, cons
+ }
+ 
+ std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<std::string>& files,
+-                              const std::vector<PackProgramCheck>& checks) {
++                              const std::set<std::string>& dropped, const std::vector<PackProgramCheck>& checks) {
+     std::size_t compiled = 0;
+     std::set<std::string> programs;
+     for (const PackProgramCheck& check : checks) {
+@@ -115,6 +144,9 @@ std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<std:
+     for (std::size_t i = 0; i < files.size() && i < 12; ++i) text += (i == 0 ? ": " : ", ") + files[i];
+     if (files.size() > 12) text += ", ...";
+     text += "\n";
++    text += "extensions dropped as core in 450: " + std::to_string(dropped.size());
++    for (const std::string& name : dropped) text += " " + name;
++    text += "\n";
+     text += "programs found: " + std::to_string(programs.size());
+     for (const std::string& name : programs) text += " " + name;
+     text += "\n";
