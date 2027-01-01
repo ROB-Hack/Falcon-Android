@@ -83,13 +83,9 @@ public final class OfflineActivity extends Activity {
             @Override public void onMenu() { view.toggleMenu(); }
             @Override public void onMenuItem(int index) {
                 view.toggleMenu();
-                if (index == 0) openSettings();
-                else if (index == 1) pickFolder();
-                else if (index == 2) download();
-                else if (index == 3) downloadMusic();
-            }
-            @Override public void onSettingsChanged(String key, int value) {
-                writeOption(key, value);
+                if (index == 0) pickFolder();
+                else if (index == 1) download();
+                else if (index == 2) downloadMusic();
             }
         });
         setContentView(view);
@@ -178,82 +174,6 @@ public final class OfflineActivity extends Activity {
         if (message.contains("HTTP ")) return "Mojang's server answered: " + message + ".";
         final long free = freeBytes();
         return "The download did not finish (" + message + "). " + (free >= 0 ? "The phone has " + (free / (1024 * 1024)) + " MB free." : "");
-    }
-
-    // ---------------------------------------------------------------- the pre-game settings
-
-    /** The game's own options file (key:value lines), wherever this build's game keeps it. */
-    private File optionsFile() {
-        final File game = new File(getFilesDir(), "game");
-        final File direct = new File(game, "falcon_options.txt");
-        if (direct.isFile()) return direct;
-        final File[] children = getFilesDir().listFiles();
-        if (children != null) {
-            for (File child : children) {
-                final File candidate = new File(child, "falcon_options.txt");
-                if (candidate.isFile()) return candidate;
-            }
-        }
-        return direct;
-    }
-
-    private java.util.LinkedHashMap<String, String> readOptions() {
-        final java.util.LinkedHashMap<String, String> values = new java.util.LinkedHashMap<String, String>();
-        final File file = optionsFile();
-        if (!file.isFile()) return values;
-        try {
-            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file), "UTF-8"));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                final int colon = line.indexOf(':');
-                if (colon > 0) values.put(line.substring(0, colon), line.substring(colon + 1));
-            }
-            reader.close();
-        } catch (Exception ignored) {
-            // (an unreadable file is the game's own defaults: the screen then shows them)
-        }
-        return values;
-    }
-
-    private static int parseInt(String value, int fallback) {
-        try {
-            return value == null ? fallback : Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
-    /** Writes one option, keeping every other line of the file exactly as the game left it. */
-    private void writeOption(String key, int value) {
-        final String name = "lods".equals(key) ? "lodsEnabled" : "distance".equals(key) ? "lodChunkRadius" : "lodRealRadius";
-        final String text = "lods".equals(key) ? (value != 0 ? "true" : "false") : Integer.toString(value);
-        final File file = optionsFile();
-        final java.util.LinkedHashMap<String, String> values = readOptions();
-        values.put(name, text);
-        final StringBuilder out = new StringBuilder();
-        for (java.util.Map.Entry<String, String> entry : values.entrySet()) out.append(entry.getKey()).append(':').append(entry.getValue()).append('\n');
-        try {
-            final File folder = file.getParentFile();
-            if (folder != null && !folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not make the folder " + folder.getAbsolutePath());
-            final File temp = new File(file.getPath() + ".new");
-            final FileOutputStream stream = new FileOutputStream(temp);
-            stream.write(out.toString().getBytes("UTF-8"));
-            stream.close();
-            if (file.exists() && !file.delete()) throw new IOException("could not replace " + file.getAbsolutePath());
-            if (!temp.renameTo(file)) throw new IOException("could not put the options file in place");
-        } catch (Exception e) {
-            view.showError("Settings", "That did not save.", "What happened", plainReason(e), "Try again", "Close");
-        }
-    }
-
-    private void openSettings() {
-        final java.util.LinkedHashMap<String, String> values = readOptions();
-        final boolean lods = !"false".equals(values.get("lodsEnabled"));
-        final int distance = parseInt(values.get("lodChunkRadius"), 64);
-        final int real = parseInt(values.get("lodRealRadius"), 0);
-        view.showSettings("Settings", "Before the world starts.",
-                "The switches that decide how far the world is drawn. Everything else is in the game's own Video Settings.",
-                lods, distance, real);
     }
 
     /** The screen's one line of status: a stage with no bar, unless a download has numbers to show. */
