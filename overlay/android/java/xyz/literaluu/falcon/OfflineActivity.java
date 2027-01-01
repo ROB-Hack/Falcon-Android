@@ -146,15 +146,21 @@ public final class OfflineActivity extends Activity {
      * presets the game still runs - it falls back to its simple built-in terrain - but the distant LODs have no generator to
      * read and never appear. So this is checked before a world is opened, and repaired if it is short.
      */
+    /** Falcon's tables: the file the tables unpack writes first. */
+    private static boolean tablesPresent(File data) {
+        return new File(data, "registries.json").isFile();
+    }
+
+    /** The game's own data: the folder the client-file unpack writes, at the path the game opens. */
+    private static boolean worldgenPresent(File data) {
+        final File presets = new File(data, "data/minecraft/worldgen/world_preset");
+        final String[] files = presets.list();
+        return files != null && files.length > 0;
+    }
+
     private boolean worldDataReady() {
         final File data = dataDir();
-        if (!new File(data, "registries.json").isFile()) return false;
-        final File nested = new File(data, "data/minecraft/worldgen/world_preset");
-        final String[] presets = nested.list();
-        if (presets != null && presets.length > 0) return true;
-        final File flat = new File(data, "noise_settings");
-        final String[] settings = flat.list();
-        return settings != null && settings.length > 0;
+        return tablesPresent(data) && worldgenPresent(data);
     }
 
     /** What a first run writes: the client file, its unpacked assets, the data tables and the sound effects, with room to spare. */
@@ -774,7 +780,7 @@ public final class OfflineActivity extends Activity {
      * the second one the generator cannot be made and the LODs stay at zero - the gate line said exactly that.
      */
     private void ensureWorldData(File jar, File data, boolean mayDownload) throws IOException {
-        if (!new File(data, "registries.json").isFile()) {
+        if (!tablesPresent(data)) {
             if (!mayDownload) throw new IOException("the data tables are not on this phone");
             status("Downloading Falcon's data tables (about 2.4 MB)…");
             final File zip = new File(assetsParent(), "tables.zip");
@@ -783,12 +789,15 @@ public final class OfflineActivity extends Activity {
             unzip(zip, data);
             zip.delete();
         }
-        if (!new File(data, "data/minecraft/worldgen").isDirectory()) {
+        if (!worldgenPresent(data)) {
             if (!jar.isFile()) throw new IOException("the game's client file is not on this phone");
             status("Unpacking the game's world generation data…");
             extractData(jar, data);
         }
-        if (!worldDataReady()) throw new IOException("the world generation data did not unpack into " + data.getAbsolutePath());
+        // The check is the file the game itself opens, so "ready" here means the generator can actually be made.
+        if (!worldgenPresent(data) || !new File(data, "data/minecraft/worldgen/world_preset/normal.json").isFile()) {
+            throw new IOException("the world generation data did not unpack into " + data.getAbsolutePath());
+        }
     }
 
     private int extractAssets(File jar, File outDir) throws IOException {
@@ -1193,7 +1202,7 @@ public final class OfflineActivity extends Activity {
                 "Version", GAME_VERSION,
                 "Game files", files,
                 "Sound effects", sounds,
-                "World data", worldDataReady() ? "ready" : "downloads on Play",
+                "World data", worldDataReady() ? "ready" : "unpacks on Play",
                 "Free space", free < 0 ? "unknown" : (free / (1024 * 1024)) + " MB",
                 "Folder", root.getAbsolutePath(),
         };
@@ -1243,7 +1252,7 @@ public final class OfflineActivity extends Activity {
                 refreshFiles();
                 view.showReady("Ready", "Everything is in place.",
                         "Starts Falcon offline. No account, no sign-in.",
-                        "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION + (worldDataReady() ? "" : " · world data downloads on Play"),
+                        "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION + (worldDataReady() ? "" : " · world data unpacks on Play"),
                         new String[]{
                                 "PLAYER Player",
                                 "FILES " + (sounds ? "assets · sounds" : "assets only"),
