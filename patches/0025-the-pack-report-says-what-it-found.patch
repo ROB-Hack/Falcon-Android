@@ -1,0 +1,75 @@
+diff --git a/include/falcon/vulkan/pack_glsl.hpp b/include/falcon/vulkan/pack_glsl.hpp
+index 3761b84..b310440 100644
+--- a/include/falcon/vulkan/pack_glsl.hpp
++++ b/include/falcon/vulkan/pack_glsl.hpp
+@@ -5,6 +5,7 @@
+ #include <cstddef>
+ #include <string>
+ #include <vector>
++#include <vector>
+ 
+ namespace falcon::vk {
+ 
+@@ -22,7 +23,9 @@ struct PackProgramCheck {
+ // Every stage of every program of `pack`, in the order Iris runs them.
+ [[nodiscard]] std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
+ 
+-// The report as the game folder keeps it (shaderpack-report.txt) and the Shaders page shows it.
+-[[nodiscard]] std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<PackProgramCheck>& checks);
++// The report as the game folder keeps it (shaderpack-report.txt) and the Shaders page shows it. `files` is every file the pack
++// was found to hold: a pack with no programs found lists them, so "0 of 0" says why instead of leaving it to guesswork.
++[[nodiscard]] std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<std::string>& files,
++                                            const std::vector<PackProgramCheck>& checks);
+ 
+ }  // namespace falcon::vk
+diff --git a/src/client.cpp b/src/client.cpp
+index 7d3941b..f5037eb 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -803,7 +803,8 @@ int Client::run() {
+                     if (check.ok) ++compiled;
+                 }
+                 std::error_code ignored;
+-                std::ofstream(gameDir / "shaderpack-report.txt", std::ios::trunc) << vk::packProgramReport(*candidate, checks);
++                std::ofstream(gameDir / "shaderpack-report.txt", std::ios::trunc)
++                        << vk::packProgramReport(*candidate, shaderPacks.shaderFiles(*candidate), checks);
+                 falcon::log::line("shaders: '%s' on Vulkan: %zu of %zu stages compile to SPIR-V (shaderpack-report.txt)\n", id.c_str(), compiled,
+                                   checks.size());
+                 // The first few failures go to the log as well: on a phone the note on the page is one line, and the log is
+diff --git a/src/vulkan/pack_glsl.cpp b/src/vulkan/pack_glsl.cpp
+index 598c001..9d11abb 100644
+--- a/src/vulkan/pack_glsl.cpp
++++ b/src/vulkan/pack_glsl.cpp
+@@ -12,6 +12,7 @@
+ #include <glslang/Public/ShaderLang.h>
+ 
+ #include <mutex>
++#include <set>
+ #include <utility>
+ 
+ namespace falcon::vk {
+@@ -100,12 +101,23 @@ std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, cons
+     return checks;
+ }
+ 
+-std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<PackProgramCheck>& checks) {
++std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<std::string>& files,
++                              const std::vector<PackProgramCheck>& checks) {
+     std::size_t compiled = 0;
++    std::set<std::string> programs;
+     for (const PackProgramCheck& check : checks) {
+         if (check.ok) ++compiled;
++        programs.insert(check.program);
+     }
+     std::string text = "pack: " + pack.id + "\n";
++    // Where the pack's files were found, and which programs came out of them: "0 of 0" then says which half is empty.
++    text += "files: " + std::to_string(files.size()) + (pack.root.empty() ? std::string() : " under " + pack.root);
++    for (std::size_t i = 0; i < files.size() && i < 12; ++i) text += (i == 0 ? ": " : ", ") + files[i];
++    if (files.size() > 12) text += ", ...";
++    text += "\n";
++    text += "programs found: " + std::to_string(programs.size());
++    for (const std::string& name : programs) text += " " + name;
++    text += "\n";
+     text += "Vulkan: " + std::to_string(compiled) + " of " + std::to_string(checks.size()) + " stages compile to SPIR-V\n";
+     for (const PackProgramCheck& check : checks) {
+         text += check.ok ? "ok   " : "FAIL ";
