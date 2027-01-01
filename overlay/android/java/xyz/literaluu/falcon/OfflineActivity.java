@@ -381,15 +381,13 @@ public final class OfflineActivity extends Activity {
     private void openSettings() {
         final java.util.LinkedHashMap<String, String> values = readOptions();
         final boolean lods = !"false".equals(values.get("lodsEnabled"));
-        final int distance = parseInt(values.get("lodChunkRadius"), 64);
-        int real = parseInt(values.get("lodRealRadius"), 0);
-        final int keptDistance = nearest(LOD_DISTANCES, distance);
-        final int keptReal = nearest(LOD_REAL, real);
-        final boolean broughtBack = keptDistance != distance || keptReal != real;
-        if (keptDistance != distance) writeOption("distance", keptDistance);
-        if (keptReal != real) writeOption("real", keptReal);
-        distance = keptDistance;
-        real = keptReal;
+        final int writtenDistance = parseInt(values.get("lodChunkRadius"), 64);
+        final int writtenReal = parseInt(values.get("lodRealRadius"), 0);
+        final int distance = nearest(LOD_DISTANCES, writtenDistance);
+        final int real = nearest(LOD_REAL, writtenReal);
+        final boolean broughtBack = distance != writtenDistance || real != writtenReal;
+        if (distance != writtenDistance) writeOption("distance", distance);
+        if (real != writtenReal) writeOption("real", real);
         view.showSettings("Settings", "Before the world starts.",
                 broughtBack
                         ? "The switches that decide how far the world is drawn. A reach beyond what the phone can hold was brought back to it; everything else is in the game's own Video Settings."
