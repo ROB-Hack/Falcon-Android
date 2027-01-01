@@ -1,8 +1,8 @@
 diff --git a/src/game/game_session_render.cpp b/src/game/game_session_render.cpp
-index a377d42..5ea3ce1 100644
+index a377d42..df1180f 100644
 --- a/src/game/game_session_render.cpp
 +++ b/src/game/game_session_render.cpp
-@@ -604,13 +604,21 @@ std::vector<std::string> GameSession::debugLines() const {
+@@ -604,13 +604,25 @@ std::vector<std::string> GameSession::debugLines() const {
      lines.push_back(format("Time: %lld (day %lld), moon phase %d", dayTime_ % daycycle::kTicksPerDay, dayTime_ / daycycle::kTicksPerDay, daycycle::moonPhase(dayTime_)));
      lines.push_back(format("RAM: %.0f MB  block data %.1f MB", megabytes(processWorkingSetBytes()), megabytes(s.levelBytes)));
      lines.push_back(format("GPU: meshes %.1f MB, textures %.2f MB", megabytes(s.meshBytes), megabytes(s.textureBytes)));
@@ -17,9 +17,13 @@ index a377d42..5ea3ce1 100644
 -                               lod.realTilesDrawn, lod.fullRealTilesDrawn, lod.partialRealTilesDrawn, lod.predictedTilesDrawn, lod.realColumnsDrawn, lod.totalColumnsDrawn, realPercent,
 -                               lod.detailCellMin, lod.realSummaries));
 +        if (lod.tilesLoaded + lod.tilesBuilding == 0) {
++            // Nothing drawn: say where the pipeline stopped, so the next screenshot answers instead of guessing.
 +            lines.push_back(format("LODs: %s, no tiles yet (%d drawn), reach %d chunks, detail %d",
 +                                   services_.options.lodsEnabled ? "on" : "OFF", lod.tilesDrawn,
 +                                   services_.options.lodChunkRadius, services_.options.lodDetail));
++            lines.push_back(format("LOD gate: renderer %s, asked %s, world generator %s, allowed %s, wanted %d, jobs %ld, workers %d",
++                                   lod.created ? "made" : "NOT MADE", lod.requested ? "on" : "off", lod.generator ? "yes" : "NO",
++                                   lod.allowed ? "yes" : "no", lod.wantedTiles, lod.jobs, lod.workers));
 +        } else {
 +            const double realPercent = lod.totalColumnsDrawn > 0 ? 100.0 * static_cast<double>(lod.realColumnsDrawn) / static_cast<double>(lod.totalColumnsDrawn) : 0.0;
 +            lines.push_back(format("LODs: %d tiles drawn of %d (%d building), %d levels, %.1f MB", lod.tilesDrawn, lod.tilesLoaded, lod.tilesBuilding, lod.levels, lod.megabytes));

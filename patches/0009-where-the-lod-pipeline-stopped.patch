@@ -1,0 +1,52 @@
+diff --git a/include/falcon/render/lod_renderer.hpp b/include/falcon/render/lod_renderer.hpp
+index de3fed5..dd5256b 100644
+--- a/include/falcon/render/lod_renderer.hpp
++++ b/include/falcon/render/lod_renderer.hpp
+@@ -72,6 +72,14 @@ struct LodStats {
+     long realVerticesDrawn = 0, predictedVerticesDrawn = 0;  // vertices of those tiles
+     // What the LODs cost: the main thread's own time in update() (which tiles to ask for, and the uploads) and in render() (the draw calls) last frame, and the
+     // average time one worker spent on one job (a job is a band of a tile's rows: several make one tile at once).
++    // Why the LODs are not drawing, when they are not: whether the renderer was ever made, what the game asked for, how many
++    // tiles it wants and how many jobs the workers have run (the F3 line says where the pipeline stopped instead of going quiet).
++    bool created = false;
++    bool requested = false;    // what the options asked for (before the renderer's own gates)
++    bool generator = false;    // the world has a LOD generator (the data tables loaded)
++    bool allowed = false;      // this world may have LODs (a server's world may not)
++    int wantedTiles = 0;
++    long jobs = 0;
+     double updateMs = 0.0, drawMs = 0.0, jobMs = 0.0;
+     long jobCount = 0;
+     int workers = 0;  // how many threads the pool gives the LODs just now
+diff --git a/include/falcon/render/world_renderer.hpp b/include/falcon/render/world_renderer.hpp
+index 77846df..a1bdb16 100644
+--- a/include/falcon/render/world_renderer.hpp
++++ b/include/falcon/render/world_renderer.hpp
+@@ -242,7 +242,14 @@ public:
+     // Levels of detail beyond the loaded chunks (render/lod_renderer.hpp): call every frame with the options. Only a world this client generates itself has them (not a
+     // server's: its terrain is not known here).
+     void setLods(const LodSettings& settings);
+-    [[nodiscard]] LodStats lodStats() const { return lod_ ? lod_->stats() : LodStats{}; }
++    [[nodiscard]] LodStats lodStats() const {
++        LodStats stats = lod_ ? lod_->stats() : LodStats{};
++        stats.created = lod_ != nullptr;
++        stats.requested = lodSettings_.enabled;
++        stats.generator = overworld_ != nullptr;
++        stats.allowed = lodsAllowed_;
++        return stats;
++    }
+     // Where this world's LOD columns are kept on disk (world/lod_store.hpp; usually `<world>/lod`), and whether this run may
+     // write them. Reading always works: a test run still gets a fast second visit.
+     void setLodStore(const std::filesystem::path& worldDirectory);
+diff --git a/src/render/lod_renderer.cpp b/src/render/lod_renderer.cpp
+index 87a811f..54700f3 100644
+--- a/src/render/lod_renderer.cpp
++++ b/src/render/lod_renderer.cpp
+@@ -2424,6 +2424,8 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
+     constexpr int kMaxBuilding = 1500;
+     stats_.tilesBuilding = shared_->building.load();
+     stats_.detailCellMin = detail_.cellMin;
++    stats_.wantedTiles = static_cast<int>(wanted_.size());
++    stats_.jobs = shared_->jobCount.load();
+     {
+         std::lock_guard<std::mutex> lock(realMutex_);
+         stats_.realSummaries = static_cast<int>(realChunks_.size());

@@ -1,8 +1,8 @@
 diff --git a/src/client.cpp b/src/client.cpp
-index 1b65a4d..67726f1 100644
+index 1b65a4d..531dd52 100644
 --- a/src/client.cpp
 +++ b/src/client.cpp
-@@ -383,11 +383,34 @@ int Client::run() {
+@@ -383,11 +383,40 @@ int Client::run() {
          VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
          gameOptions.renderDistance = 6;
      }
@@ -12,17 +12,23 @@ index 1b65a4d..67726f1 100644
 +    // and saved at once, because a marker without that would leave the phone with the LODs off for good. A player who then turns
 +    // them off in Video Settings > LODs keeps them off: the marker is never written twice.
 +    if (persistOptions) {
-+        std::error_code lodEc;
-+        const std::filesystem::path lodMarker = gameDir / "falcon_android_lods.txt";
-+        if (!std::filesystem::exists(lodMarker, lodEc)) {
++        // The phone's own defaults, applied once per version of them (the file holds the version it was applied for): a phone that
++        // already ran an older build gets the newer ones, and a choice the player made afterwards is never overwritten.
++        constexpr const char* kAndroidDefaults = "2";
++        const std::filesystem::path defaultsFile = gameDir / "falcon_android_defaults.txt";
++        std::string applied;
++        if (std::ifstream in(defaultsFile); in) std::getline(in, applied);
++        if (applied != kAndroidDefaults) {
 +            gameOptions.lodsEnabled = true;
-+            // 2 chunks is the distance the Highest FPS test writes, and a phone left there sees almost nothing of its world: lift it
-+            // back to the phone default. Any other distance the player chose is left alone.
++            // 2 chunks is the distance the Highest FPS test writes, and a phone left there sees almost nothing of its world.
 +            if (gameOptions.renderDistance <= 2) gameOptions.renderDistance = 6;
++            // Real Terrain Distance at its first useful step (16 is the smallest the setting offers): the far terrain is the real
++            // ground and the real trees instead of the seed's guess. It costs background generation on a first visit, not frames.
++            if (gameOptions.lodRealRadius <= 0) gameOptions.lodRealRadius = 16;
 +            gameOptions.save(optionsFile);
 +            optionsFile.save(optionsPath);
-+            std::ofstream(lodMarker) << "the distant LODs were switched on once for this phone\n";
-+            falcon::log::line("android: distant LODs switched on (they are the cheap way to see far)\n");
++            std::ofstream(defaultsFile) << kAndroidDefaults << "\n";
++            falcon::log::line("android: phone defaults applied (distant LODs on, real terrain distance 16)\n");
 +        }
 +    }
  #endif
