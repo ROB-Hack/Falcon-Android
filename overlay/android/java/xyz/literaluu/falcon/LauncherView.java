@@ -390,9 +390,7 @@ final class LauncherView extends View {
                 final float tileTop = y + (i / 2) * dp(70);
                 settingRects.add(new RectF(left, tileTop, left + tileW, tileTop + dp(64)));
             }
-            y += 3 * dp(70) + dp(6);
-            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
-            y = primaryRect.bottom;
+            y += 3 * dp(70) + dp(4);
         } else if (mode == READY) {
             playRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(60));
             y = playRect.bottom + dp(14);
@@ -439,9 +437,7 @@ final class LauncherView extends View {
                 final float tileTop = y + (i / 2) * dp(70);
                 settingRects.add(new RectF(left, tileTop, left + tileW, tileTop + dp(64)));
             }
-            y += 3 * dp(70) + dp(6);
-            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
-            y = primaryRect.bottom;
+            y += 3 * dp(70) + dp(4);
         } else if (mode == READY) {
             playRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(60));
             y = playRect.bottom + dp(14);
@@ -828,9 +824,8 @@ final class LauncherView extends View {
                 }
             }
         }
-        drawButton(canvas, primaryRect, "DONE", pressedId == 35);
-        float y = primaryRect.bottom + dp(10);
-        for (String line : wrap("The switches that decide how far the world is drawn, written before the world opens. Everything else is in the game's own Video Settings.", DETAIL, sans, 0f, mainW)) {
+        float y = settingRects.isEmpty() ? actionTop : settingRects.get(settingRects.size() - 1).bottom + dp(12);
+        for (String line : wrap("Written before the world opens. Everything else is in the game's own Video Settings.", DETAIL, sans, 0f, mainW)) {
             text(canvas, line, mainX, y + dp(DETAIL), DETAIL, DIM, sans, 0f);
             y += dp(DETAIL * 1.5f);
         }
