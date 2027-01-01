@@ -1,0 +1,218 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8ee20a6..98a98f2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -174,6 +174,24 @@ option(FALCON_HAS_D3D9 "Build the Direct3D 9 renderer (the Graphics API setting'
+ # Shader packs on Direct3D 9: the renderer translates a pack's GLSL to Shader Model 3.0 HLSL itself, in this program (no external
+ # tools): glslang makes the SPIR-V and SPIRV-Cross the HLSL (src/d3d9/sm3_translate.cpp). Both are built from source without their
+ # command-line programs, tests or optional parts; they are static libraries linked into the game, so it stays one file.
++# Shader packs on the Vulkan renderer: a pack's GLSL is compiled to SPIR-V when it loads, in this program, by glslang. Same
++# library, same settings as the Direct3D 9 path below; built from source, static, and only the parts the compiler needs.
++if(ANDROID AND FALCON_VULKAN)
++    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
++    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
++    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
++    set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
++    set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
++    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
++    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
++    FetchContent_Declare(glslang
++        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
++        GIT_TAG        16.6.0
++        GIT_SHALLOW    TRUE
++    )
++    FetchContent_MakeAvailable(glslang)
++endif()
++
+ if(WIN32 AND FALCON_HAS_D3D9)
+     set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+     set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+@@ -442,6 +460,12 @@ if(FALCON_VULKAN)
+     target_compile_definitions(falcon_base PUBLIC FALCON_HAS_VULKAN=1)
+     target_compile_definitions(falcon_base PRIVATE VK_NO_PROTOTYPES)
+     target_link_libraries(falcon_base PRIVATE Vulkan::Headers)
++    if(ANDROID AND TARGET glslang::glslang)
++        # A pack's GLSL, compiled for this renderer (src/vulkan/pack_glsl.cpp).
++        target_sources(falcon_base PRIVATE src/vulkan/pack_glsl.cpp)
++        target_compile_definitions(falcon_base PUBLIC FALCON_VULKAN_PACKS=1)
++        target_link_libraries(falcon_base PRIVATE glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
++    endif()
+ endif()
+ if(FALCON_HAS_D3D11 AND WIN32)
+     # The Direct3D 11 renderer (src/d3d11/): the OpenGL call table implemented on D3D11 with HLSL twins of the shaders. Every Direct3D
+diff --git a/include/falcon/vulkan/pack_glsl.hpp b/include/falcon/vulkan/pack_glsl.hpp
+new file mode 100644
+index 0000000..3761b84
+--- /dev/null
++++ b/include/falcon/vulkan/pack_glsl.hpp
+@@ -0,0 +1,28 @@
++#pragma once
++
++#include "falcon/shaderpacks/iris_programs.hpp"
++
++#include <cstddef>
++#include <string>
++#include <vector>
++
++namespace falcon::vk {
++
++// One stage of one of a pack's programs, compiled for Vulkan: a pack's GLSL turned into SPIR-V in this program, by glslang,
++// with Vulkan semantics (blocks, explicit bindings, no compatibility built-ins). The Shaders page reports these, and each
++// program that compiles here is one the Vulkan renderer can bind next.
++struct PackProgramCheck {
++    std::string program;  // "gbuffers_terrain", "composite2", "final"
++    std::string stage;    // "vertex" or "fragment"
++    bool ok = false;
++    std::size_t words = 0;  // SPIR-V words, when it compiled
++    std::string error;      // the compiler's first line, when it did not
++};
++
++// Every stage of every program of `pack`, in the order Iris runs them.
++[[nodiscard]] std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
++
++// The report as the game folder keeps it (shaderpack-report.txt) and the Shaders page shows it.
++[[nodiscard]] std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<PackProgramCheck>& checks);
++
++}  // namespace falcon::vk
+diff --git a/src/client.cpp b/src/client.cpp
+index 1bf93de..f46f794 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -25,6 +25,9 @@
+ #include "falcon/shaderpacks/iris_uniforms.hpp"
+ #include "falcon/gfx/texture_manager.hpp"
+ #include "falcon/shaderpacks/shader_packs.hpp"
++#ifdef FALCON_VULKAN_PACKS
++#include "falcon/vulkan/pack_glsl.hpp"
++#endif
+ #include "falcon/platform/dialog.hpp"
+ #include "falcon/platform/dirs.hpp"
+ #include "falcon/platform/memory.hpp"
+@@ -789,6 +792,23 @@ int Client::run() {
+         if (!gfxCaps().shaderPacks) {
+             shaderTranslationCancel();
+             shaderPipeline.clear();
++#ifdef FALCON_VULKAN_PACKS
++            // The Vulkan renderer cannot draw a pack yet, but it can say whether the pack's GLSL compiles for it: each stage is
++            // turned into SPIR-V by glslang (src/vulkan/pack_glsl.cpp) and the result goes to the game folder for the Shaders
++            // page. This is the pack path's first step on this renderer, and the report is what says where it stands.
++            if (const ShaderPackInfo* candidate = shaderPacks.find(id); candidate != nullptr) {
++                const std::vector<vk::PackProgramCheck> checks = vk::compilePackPrograms(shaderPacks, *candidate);
++                std::size_t compiled = 0;
++                for (const vk::PackProgramCheck& check : checks) {
++                    if (check.ok) ++compiled;
++                }
++                std::error_code ignored;
++                std::ofstream(gameDir / "shaderpack-report.txt", std::ios::trunc) << vk::packProgramReport(*candidate, checks);
++                falcon::log::line("shaders: '%s' on Vulkan: %zu of %zu stages compile to SPIR-V (shaderpack-report.txt)\n", id.c_str(), compiled,
++                                  checks.size());
++                return;
++            }
++#endif
+             falcon::log::line("shaders: '%s' needs the OpenGL 3.3 renderer; this graphics API cannot run it\n", id.c_str());
+             return;
+         }
+diff --git a/src/vulkan/pack_glsl.cpp b/src/vulkan/pack_glsl.cpp
+new file mode 100644
+index 0000000..68a4264
+--- /dev/null
++++ b/src/vulkan/pack_glsl.cpp
+@@ -0,0 +1,98 @@
++// A shader pack's GLSL, compiled for the Vulkan renderer: glslang turns each stage into SPIR-V with Vulkan semantics, the same
++// library the Direct3D 9 path uses (src/d3d9/sm3_translate.cpp). The sources are the ones the OpenGL path hands to its compiler
++// (irisProgramSource: Iris's declarations, the fixed-function shims, then the pack), so what compiles here is what the pack
++// really wrote, not a rewritten copy of it.
++//
++// Nothing draws from these yet: this is the pack path's first step on Vulkan, and its result is what the Shaders page reports.
++
++#include "falcon/vulkan/pack_glsl.hpp"
++
++#include <SPIRV/GlslangToSpv.h>
++#include <glslang/Public/ResourceLimits.h>
++#include <glslang/Public/ShaderLang.h>
++
++#include <mutex>
++#include <utility>
++
++namespace falcon::vk {
++
++namespace {
++
++// The compiler's message as one line: the first line already names the line of the source it is about.
++std::string firstLine(const std::string& log) {
++    const std::size_t end = log.find('\n');
++    return end == std::string::npos ? log : log.substr(0, end);
++}
++
++bool compileStage(const std::string& source, bool vertex, std::vector<unsigned int>& spirv, std::string& error) {
++    static std::once_flag once;
++    std::call_once(once, [] { glslang::InitializeProcess(); });
++    const EShLanguage stage = vertex ? EShLangVertex : EShLangFragment;
++    const char* text = source.c_str();
++    const char* name = vertex ? "vertex" : "fragment";
++    glslang::TShader shader(stage);
++    shader.setStringsWithLengthsAndNames(&text, nullptr, &name, 1);
++    // Vulkan semantics, GLSL 450: this is the profile the renderer's own shaders are built for, so a pack that compiles here
++    // can be bound by the same code.
++    shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 450);
++    shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
++    shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
++    shader.setAutoMapBindings(true);
++    shader.setAutoMapLocations(true);
++    if (!shader.parse(GetDefaultResources(), 450, false, EShMsgSpvRules)) {
++        error = firstLine(std::string(shader.getInfoLog()) + shader.getInfoDebugLog());
++        return false;
++    }
++    glslang::TProgram program;
++    program.addShader(&shader);
++    if (!program.link(EShMsgSpvRules)) {
++        error = firstLine(std::string(program.getInfoLog()) + program.getInfoDebugLog());
++        return false;
++    }
++    spv::SpvBuildLogger logger;
++    glslang::SpvOptions options;
++    glslang::GlslangToSpv(*program.getIntermediate(stage), spirv, &logger, &options);
++    if (spirv.empty()) {
++        error = firstLine(logger.getAllMessages());
++        return false;
++    }
++    return true;
++}
++
++}  // namespace
++
++std::vector<PackProgramCheck> compilePackPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
++    std::vector<PackProgramCheck> checks;
++    for (const IrisProgram& program : readIrisPrograms(packs, pack)) {
++        const std::string fragment = irisProgramSource(program, false, program.sprite);
++        const std::string vertex = program.vertexFile.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, program.sprite);
++        for (const bool isVertex : {true, false}) {
++            PackProgramCheck check;
++            check.program = program.name;
++            check.stage = isVertex ? "vertex" : "fragment";
++            std::vector<unsigned int> spirv;
++            check.ok = compileStage(isVertex ? vertex : fragment, isVertex, spirv, check.error);
++            check.words = spirv.size();
++            checks.push_back(std::move(check));
++        }
++    }
++    return checks;
++}
++
++std::string packProgramReport(const ShaderPackInfo& pack, const std::vector<PackProgramCheck>& checks) {
++    std::size_t compiled = 0;
++    for (const PackProgramCheck& check : checks) {
++        if (check.ok) ++compiled;
++    }
++    std::string text = "pack: " + pack.id + "\n";
++    text += "Vulkan: " + std::to_string(compiled) + " of " + std::to_string(checks.size()) + " stages compile to SPIR-V\n";
++    for (const PackProgramCheck& check : checks) {
++        text += check.ok ? "ok   " : "FAIL ";
++        text += check.program + " " + check.stage;
++        text += check.ok ? " (" + std::to_string(check.words) + " words)" : ": " + check.error;
++        text += "\n";
++    }
++    return text;
++}
++
++}  // namespace falcon::vk

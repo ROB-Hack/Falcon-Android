@@ -1543,6 +1543,28 @@ public final class OfflineActivity extends Activity {
     }
 
     private String shaderNote() {
+        // What the Vulkan renderer made of the selected pack: the game writes it on every start that has a pack on, so this
+        // is the pack's real compile result on this phone, not a promise.
+        final File report = new File(gameDir(), "shaderpack-report.txt");
+        if (report.isFile()) {
+            try {
+                final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(report), "UTF-8"));
+                String pack = "", summary = "", firstFailure = "";
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.startsWith("pack: ")) pack = line.substring(6);
+                    else if (line.startsWith("Vulkan: ")) summary = line;
+                    else if (line.startsWith("FAIL ") && firstFailure.isEmpty()) firstFailure = line.substring(5);
+                }
+                reader.close();
+                if (!summary.isEmpty()) {
+                    return summary + (pack.isEmpty() ? "" : "  (" + pack + ")")
+                            + (firstFailure.isEmpty() ? "" : "\nFirst that does not: " + firstFailure);
+                }
+            } catch (Exception ignored) {
+                // (no readable report: the note below still says what this build can do)
+            }
+        }
         return getPackageName().endsWith(".zink")
                 ? "This test build asks the phone for desktop OpenGL through Zink. If the graphics driver takes it, Iris and OptiFine packs run; if it does not, the game falls back to the phone's own OpenGL ES."
                 : "Shader packs need desktop OpenGL, and this phone offers OpenGL ES only. Iris and OptiFine packs cannot run here; the folder is still there for the day that changes.";
