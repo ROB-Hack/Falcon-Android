@@ -1,0 +1,21 @@
+diff --git a/src/gfx/graphics_api.cpp b/src/gfx/graphics_api.cpp
+index 865a8e0..9dbcf97 100644
+--- a/src/gfx/graphics_api.cpp
++++ b/src/gfx/graphics_api.cpp
+@@ -110,6 +110,16 @@ std::string graphicsApiTooltip(GraphicsApi api) {
+     std::string text = "Which graphics API to use for rendering. Takes effect the next time the game starts.";
+     const ApiRow* row = rowOf(api);
+     if (row == nullptr) return text;
++#ifdef __ANDROID__
++    // On a phone "Prefer OpenGL" is the phone's own OpenGL ES, the only renderer an Android build has. It runs the game's
++    // compiled shaders and nothing else, so the desktop promise below ("the only renderer that runs shader packs") would be
++    // a lie here: a pack needs desktop OpenGL 3.3, which the ES driver does not offer.
++    if (api == GraphicsApi::OpenGL) {
++        text += "\n\nOn a phone this is the phone's OpenGL ES: it runs the game's own compiled shaders. A shader pack needs desktop "
++                "OpenGL 3.3, which the ES driver does not have, so packs stay off here (the Shaders page says so).";
++        return text;
++    }
++#endif
+     if (!graphicsApiCompiled(api)) {
+         text += "\n\nThis build has no " + std::string(graphicsApiId(api)) + " renderer, so the game draws with OpenGL (your choice is remembered).";
+     } else {

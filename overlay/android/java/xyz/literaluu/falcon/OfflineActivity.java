@@ -127,6 +127,22 @@ public final class OfflineActivity extends Activity {
                 "Download the game files", "Choose a folder you already have");
     }
 
+    /**
+     * Falcon's own world data: registries plus the world presets the game-exact terrain generator is built from. Without the
+     * presets the game still runs - it falls back to its simple built-in terrain - but the distant LODs have no generator to
+     * read and never appear. So this is checked before a world is opened, and repaired if it is short.
+     */
+    private boolean worldDataReady() {
+        final File data = new File(getFilesDir(), "data");
+        if (!new File(data, "registries.json").isFile()) return false;
+        final File nested = new File(data, "data/minecraft/worldgen/world_preset");
+        final String[] presets = nested.list();
+        if (presets != null && presets.length > 0) return true;
+        final File flat = new File(data, "noise_settings");
+        final String[] settings = flat.list();
+        return settings != null && settings.length > 0;
+    }
+
     /** What a first run writes: the client file, its unpacked assets, the data tables and the sound effects, with room to spare. */
     private static final long NEEDED_BYTES = 165L * 1024 * 1024;
 
@@ -322,7 +338,7 @@ public final class OfflineActivity extends Activity {
                     }
 
                     File data = new File(getFilesDir(), "data");
-                    if (!new File(data, "registries.json").isFile()) {
+                    if (!worldDataReady()) {
                         status("Downloading Falcon's data tables (about 2.4 MB)…");
                         File zip = new File(game, "tables.zip");
                         downloadFile(TABLES_URL, zip, null, -1);
@@ -1020,7 +1036,7 @@ public final class OfflineActivity extends Activity {
                 view.setMusicAvailable(!soundsReady(true));
                 view.showReady("Ready", "Everything is in place.",
                         "Starts Falcon offline. No account, no sign-in.",
-                        "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION,
+                        "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION + (worldDataReady() ? "" : " · world data downloads on Play"),
                         new String[]{
                                 "PLAYER Player",
                                 "FILES " + (sounds ? "assets · sounds" : "assets only"),
@@ -1042,7 +1058,7 @@ public final class OfflineActivity extends Activity {
     private void play() {
         if (assets == null || busy) return;
         final File data = new File(getFilesDir(), "data");
-        if (new File(data, "registries.json").isFile()) {
+        if (worldDataReady()) {
             startGame(data);
             return;
         }

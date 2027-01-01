@@ -1,0 +1,30 @@
+diff --git a/src/game/game_session_render.cpp b/src/game/game_session_render.cpp
+index a377d42..fc61397 100644
+--- a/src/game/game_session_render.cpp
++++ b/src/game/game_session_render.cpp
+@@ -675,7 +675,24 @@ std::vector<std::string> GameSession::debugLinesRight() const {
+ // "..." so the two columns never write over each other.
+ void GameSession::drawDebugScreen(GuiGraphics& g, int guiWidth) {
+     refreshSystemLines();
+-    const std::vector<std::string> left = debugLines();
++    // A line longer than the screen is wrapped at a space, never run off the edge: on a phone the LOD gate line was cut in the
++    // middle of its own numbers, which is exactly where the answer was.
++    const int room = std::max(60, guiWidth - 8);
++    std::vector<std::string> wrapped;
++    for (const std::string& source : debugLines()) {
++        std::string rest = source;
++        for (int guard = 0; guard < 8 && g.textWidth(rest) > room; ++guard) {
++            std::size_t cut = rest.size();
++            while (cut > 1 && g.textWidth(rest.substr(0, cut)) > room) --cut;
++            const std::size_t space = rest.rfind(' ', cut);
++            if (space != std::string::npos && space > 8) cut = space;
++            if (cut < 1 || cut >= rest.size()) break;
++            wrapped.push_back(rest.substr(0, cut));
++            rest = "  " + rest.substr(rest[cut] == ' ' ? cut + 1 : cut);
++        }
++        wrapped.push_back(rest);
++    }
++    const std::vector<std::string>& left = wrapped;
+     std::vector<int> leftWidth(left.size(), 0);
+     float y = 2.0f;
+     for (std::size_t i = 0; i < left.size(); ++i, y += 10.0f) {
