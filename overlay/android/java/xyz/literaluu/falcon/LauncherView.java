@@ -761,7 +761,7 @@ final class LauncherView extends View {
             canvas.save();
             canvas.clipRect(mainX, y, mainRight, y + dp(3));
             paint.setColor(RED);
-            canvas.drawRect(x, y, x + w, y + dp(3));
+            canvas.drawRect(x, y, x + w, y + dp(3), paint);
             canvas.restore();
         }
         y += dp(3) + dp(8);
