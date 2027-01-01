@@ -1,21 +1,24 @@
 diff --git a/src/client.cpp b/src/client.cpp
-index 1b65a4d..f059aae 100644
+index 1b65a4d..67726f1 100644
 --- a/src/client.cpp
 +++ b/src/client.cpp
-@@ -383,6 +383,22 @@ int Client::run() {
+@@ -383,11 +383,34 @@ int Client::run() {
          VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
          gameOptions.renderDistance = 6;
      }
-+    // The distant LODs are the cheap way to see far - no chunk is made for them - so a phone keeps them even on the Fast
-+    // preset, which turns them off for a desktop. This happens once per install, marked by a file of its own: a phone that
-+    // already has an options file from a build before this default gets them switched on here, and the "off" the Fast preset
-+    // wrote is overwritten and saved at once, because a marker without that would leave the phone with LODs off for good. A
-+    // player who then turns them off in Video Settings > LODs keeps them off: the marker is never written twice.
++    // The distant LODs are the cheap way to see far - no chunk is made for them - so a phone keeps them even on the Fast preset,
++    // which turns them off for a desktop. This happens once per install, marked by a file of its own: a phone that already has an
++    // options file from a build before this default gets them switched on here, and the "off" the Fast preset wrote is overwritten
++    // and saved at once, because a marker without that would leave the phone with the LODs off for good. A player who then turns
++    // them off in Video Settings > LODs keeps them off: the marker is never written twice.
 +    if (persistOptions) {
 +        std::error_code lodEc;
 +        const std::filesystem::path lodMarker = gameDir / "falcon_android_lods.txt";
 +        if (!std::filesystem::exists(lodMarker, lodEc)) {
 +            gameOptions.lodsEnabled = true;
++            // 2 chunks is the distance the Highest FPS test writes, and a phone left there sees almost nothing of its world: lift it
++            // back to the phone default. Any other distance the player chose is left alone.
++            if (gameOptions.renderDistance <= 2) gameOptions.renderDistance = 6;
 +            gameOptions.save(optionsFile);
 +            optionsFile.save(optionsPath);
 +            std::ofstream(lodMarker) << "the distant LODs were switched on once for this phone\n";
@@ -25,3 +28,12 @@ index 1b65a4d..f059aae 100644
  #endif
      if (options_.language) gameOptions.language = *options_.language;
      std::string savedOptionsText = optionsFile.toString();
+     const auto saveOptions = [&] {
+         if (!persistOptions) return;
++        // The Highest FPS test overwrites every option while it runs and puts the saved copy back when it is stopped. A test that is
++        // never stopped (the game closed while it ran) would otherwise leave the lowest settings on disk as the player's own, and the
++        // next start would open at 2 chunks with the LODs off: nothing is written to the file while the test is running.
++        if (falcon::fps_test::running()) return;
+         gameOptions.save(optionsFile);
+         const std::string text = optionsFile.toString();
+         if (text == savedOptionsText) return;  // nothing changed since the last save

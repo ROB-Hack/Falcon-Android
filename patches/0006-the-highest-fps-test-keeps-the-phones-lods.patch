@@ -1,0 +1,16 @@
+diff --git a/src/game/fps_test.cpp b/src/game/fps_test.cpp
+index 277d814..94ea21f 100644
+--- a/src/game/fps_test.cpp
++++ b/src/game/fps_test.cpp
+@@ -32,7 +32,11 @@ void applyLowest(GameOptions& o) {
+     o.cutoutLeaves = false;  // solid leaves: no cutout pass in their shader
+     o.improvedTransparency = false;
+     o.menuBackgroundBlurriness = 0;
++#ifndef __ANDROID__
+     o.lodsEnabled = false;  // (their tiles are given back: the most memory a world holds)
++#else
++    (void)0;  // (a phone keeps the distant LODs through the test: they are what it plays with, and the test is meant to measure that)
++#endif
+     o.lodChunkRadius = kLodMinChunks;
+     o.lodDetail = kLodDetailLow;
+     o.skyEnabled = false;  // nothing above the horizon is drawn at all
