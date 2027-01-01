@@ -133,6 +133,7 @@ final class LauncherView extends View {
     private String[][] fileRows = new String[0][];
     private String shaderState = "Not available on this driver.";
     private int userScale = 100;
+    private String savedState = "", savedHeadline = "", savedNote = "";
     private final List<String> headlineLines = new ArrayList<String>();
     private final List<String> noteLines = new ArrayList<String>();
     private final List<String> errorLines = new ArrayList<String>();
@@ -225,6 +226,7 @@ final class LauncherView extends View {
     int page() { return page; }
     void setPage(int next) {
         if (next == page) return;
+        if (page == PAGE_SETTINGS) restorePageState();
         pageFrom = page;
         page = next;
         settingsOpen = page == PAGE_SETTINGS;
@@ -238,7 +240,12 @@ final class LauncherView extends View {
     boolean menuOpen() { return menuOpen; }
 
     void showSettings(String state, String headline, String note, boolean lodsOn, int lodDistance, int lodReal) {
-        if (!settingsOpen) modeBeforeSettings = mode;
+        if (!settingsOpen) {
+            modeBeforeSettings = mode;
+            savedState = this.state;
+            savedHeadline = this.headline;
+            savedNote = this.note;
+        }
         settingsOpen = true;
         page = PAGE_SETTINGS;
         this.state = state;
@@ -253,9 +260,16 @@ final class LauncherView extends View {
         invalidate();
     }
 
-    private void closeSettings() {
+    private void restorePageState() {
         settingsOpen = false;
         mode = modeBeforeSettings;
+        state = savedState;
+        headline = savedHeadline;
+        note = savedNote;
+    }
+
+    private void closeSettings() {
+        restorePageState();
         page = PAGE_PLAY;
         pageFrom = PAGE_SETTINGS;
         pageStart = SystemClock.uptimeMillis();
@@ -483,10 +497,6 @@ final class LauncherView extends View {
             canvas.drawLine(railW, dpRaw(10), railW, h - dpRaw(10), stroke);
             drawIdentity(canvas, dpRaw(18), dpRaw(16));
             drawPlayerRow(canvas);
-            drawRow(canvas, lodRowRect, 0, "LODS", lodsOn ? "on" : "off", lodsOn);
-            drawRow(canvas, shaderRowRect, 1, "SHADERS", desktopGl ? "desktop GL (test)" : "not on this driver", desktopGl);
-            if (openRow == 0) drawRowNote(canvas, dpRaw(18), lodRowRect.bottom + dp(4), lodNoteLines);
-            if (openRow == 1) drawRowNote(canvas, dpRaw(18), shaderRowRect.bottom + dp(4), shaderNoteLines);
             drawFooter(canvas, dpRaw(18), railW - dpRaw(36), (int) navBarTop);
         } else {
             drawIdentity(canvas, mainX, dpRaw(16));
