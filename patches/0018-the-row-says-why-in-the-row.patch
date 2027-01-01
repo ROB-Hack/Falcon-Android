@@ -10,7 +10,7 @@ index 735e1885..961e92d4 100644
 +            // The row carries the refusal itself, short enough to read in a screenshot: a setting that only whispers in a
 +            // tooltip leaves the player with "I tap it and nothing happens".
 +            const std::string refusal = graphicsApiRefusal(api);
-+            if (!refusal.empty()) label += " - unavailable: " + (refusal.size() > 48 ? refusal.substr(0, 48) + "..." : refusal);
++            if (!refusal.empty()) label += " - warning: " + (refusal.size() > 48 ? refusal.substr(0, 48) + "..." : refusal);
              labels.push_back(std::move(label));
              tip += graphicsApiTooltip(api);
          }

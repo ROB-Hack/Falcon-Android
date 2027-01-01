@@ -1,0 +1,23 @@
+diff --git a/src/gfx/gfx_backend.cpp b/src/gfx/gfx_backend.cpp
+index 8c5e2f1d..dd956f4b 100644
+--- a/src/gfx/gfx_backend.cpp
++++ b/src/gfx/gfx_backend.cpp
+@@ -122,10 +122,14 @@ bool gfxStart(GraphicsApi api, GLFWwindow* window, bool presentable, bool vsync,
+         reason = "the backend does not take over a window (OpenGL draws through the window's own context)";
+         return false;
+     }
+-    if (!gfxBackendUsable(api, &reason)) return false;
+-    if (!b->start(window, presentable, vsync, reason)) return false;
+-    active = b;
+-    return true;
++    // The usability probe is a prediction, and predictions refuse devices that would have worked: a driver can be missing an
++    // extension this renderer never reads in the paths a player actually runs. So the game tries the backend and reports what
++    // it says, instead of deciding for the player from a checklist.
++    if (b->start(window, presentable, vsync, reason)) {
++        active = b;
++        return true;
++    }
++    return false;
+ }
+ 
+ void gfxStop() {
