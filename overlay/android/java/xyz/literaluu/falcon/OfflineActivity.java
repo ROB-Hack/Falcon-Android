@@ -112,8 +112,51 @@ public final class OfflineActivity extends Activity {
             return;
         }
         view.showEmpty("First run", "No game files yet.",
-                "Falcon fetches the game from Mojang's own servers, once. No account, no sign-in. About 133 MB with the sound effects.",
+                "Falcon fetches the game from Mojang's own servers, once. No account, no sign-in. About 133 MB with the sound effects, and it needs that much free.",
                 "Download the game files", "Choose a folder you already have");
+    }
+
+    /** What a first run writes: the client file, its unpacked assets, the data tables and the sound effects, with room to spare. */
+    private static final long NEEDED_BYTES = 165L * 1024 * 1024;
+
+    private long freeBytes() {
+        try {
+            return new android.os.StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes();
+        } catch (Exception e) {
+            return -1;  // (no answer: the download is tried, and a full disk is still caught below)
+        }
+    }
+
+    /** Whether a failure was the phone having no room left, however deep in the stream stack it was wrapped. */
+    private static boolean outOfSpace(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            final String message = t.getMessage();
+            if (message != null && (message.contains("ENOSPC") || message.contains("No space left"))) return true;
+        }
+        return false;
+    }
+
+    /** The sentence a player with a full phone needs: how much to free, in plain words. */
+    private void showNoSpace() {
+        final long free = Math.max(0, freeBytes());
+        final long need = NEEDED_BYTES / (1024 * 1024);
+        long short_ = Math.max(1, (NEEDED_BYTES - free) / (1024 * 1024));
+        short_ = ((short_ + 9) / 10) * 10;  // (a round number to free, not 87)
+        view.showError("No room", "Not enough space.",
+                "What to do",
+                "The game files need about " + need + " MB and this phone has " + (free / (1024 * 1024)) + " MB free. Free " + short_
+                        + " MB, then press Try again. Or choose a folder that already holds the game files and nothing is downloaded.",
+                "Try again", "Choose a folder instead");
+    }
+
+    /** A failure in words, without the exception's paths and Java class names. */
+    private static String plainReason(Throwable failure) {
+        if (outOfSpace(failure)) return "This phone ran out of space.";
+        final String message = failure.getMessage() != null ? failure.getMessage() : "";
+        if (message.contains("Unable to resolve host") || message.contains("UnknownHost")) return "No internet connection.";
+        if (message.contains("timed out") || message.contains("timeout")) return "The connection timed out.";
+        if (message.contains("HTTP ")) return "Mojang's server answered: " + message + ".";
+        return "The download did not finish (" + message + ").";
     }
 
     /** The screen's one line of status: a stage with no bar, unless a download has numbers to show. */
@@ -145,6 +188,11 @@ public final class OfflineActivity extends Activity {
 
     private void download() {
         if (busy) return;
+        final long free = freeBytes();
+        if (free >= 0 && free < NEEDED_BYTES) {  // (a full phone is not a download problem: say how much to free, do not start)
+            showNoSpace();
+            return;
+        }
         busy = true;
         view.setBusy(true);
         new Thread(new Runnable() {
@@ -200,9 +248,11 @@ public final class OfflineActivity extends Activity {
                         view.setBusy(false);
                         if (problem == null) {
                             accept(new File(getFilesDir(), "game/assets"));
+                        } else if (problem.contains("ENOSPC") || problem.contains("No space left")) {
+                            showNoSpace();
                         } else {
                             view.showError("Not finished", "The download stopped.",
-                                    "What happened", problem + " Press the button again: every file resumes where it stopped.",
+                                    "What happened", plainReason(new IOException(problem)) + " Press the button again: every file resumes where it stopped.",
                                     "Try again", "Choose a folder instead");
                         }
                     }
@@ -310,7 +360,8 @@ public final class OfflineActivity extends Activity {
                 return;
             } catch (Exception e) {
                 last = e;
-                status("Download interrupted (" + e.getMessage() + "); trying again…");
+                if (outOfSpace(e)) throw e;  // (no room: every attempt fails the same way, and a retry only wastes the player's time)
+                status("The connection dropped. Picking it up where it stopped…");
                 try { Thread.sleep(2000L * (attempt + 1)); } catch (InterruptedException ignored) { }
             }
         }
@@ -339,16 +390,18 @@ public final class OfflineActivity extends Activity {
                 try {
                     downloadSounds(true, assetsDirNow());
                 } catch (Exception e) {
-                    failure = e.toString();
+                    failure = outOfSpace(e) ? "ENOSPC" : e.toString();
                 }
                 final String problem = failure;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         busy = false;
                         view.setBusy(false);
-                        if (problem != null) {
+                        if (problem != null && problem.contains("ENOSPC")) {
+                            showNoSpace();
+                        } else if (problem != null) {
                             view.showError("Not finished", "The music stopped.",
-                                    "What happened", problem + " Press Menu, then Add music and discs, to carry on.",
+                                    "What happened", plainReason(new IOException(problem)) + " Press Menu, then Add music and discs, to carry on.",
                                     "Try again", "Choose a folder instead");
                         } else {
                             accept(assets);
