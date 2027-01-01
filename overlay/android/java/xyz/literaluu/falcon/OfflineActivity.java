@@ -127,11 +127,20 @@ public final class OfflineActivity extends Activity {
         }
     }
 
-    /** Whether a failure was the phone having no room left, however deep in the stream stack it was wrapped. */
-    private static boolean outOfSpace(Throwable failure) {
+    /**
+     * Whether a failure was the phone having no room left. The errno text is not proof: an open() that fails because a
+     * folder is missing can carry a stale "ENOSPC" (one phone reported 30 GB free beside it), so ENOSPC only counts when
+     * the disk really is short.
+     */
+    private boolean outOfSpace(Throwable failure) {
         for (Throwable t = failure; t != null; t = t.getCause()) {
             final String message = t.getMessage();
-            if (message != null && (message.contains("ENOSPC") || message.contains("No space left"))) return true;
+            if (message == null) continue;
+            if (message.contains("No space left on device")) return true;
+            if (message.contains("ENOSPC")) {
+                final long free = freeBytes();
+                return free >= 0 && free < NEEDED_BYTES;
+            }
         }
         return false;
     }
@@ -149,14 +158,15 @@ public final class OfflineActivity extends Activity {
                 "Try again", "Choose a folder instead");
     }
 
-    /** A failure in words, without the exception's paths and Java class names. */
-    private static String plainReason(Throwable failure) {
+    /** A failure in words, without the exception's paths and Java class names, and with the room the disk really has. */
+    private String plainReason(Throwable failure) {
         if (outOfSpace(failure)) return "This phone ran out of space.";
-        final String message = failure.getMessage() != null ? failure.getMessage() : "";
+        final String message = failure.getMessage() != null ? failure.getMessage() : String.valueOf(failure);
         if (message.contains("Unable to resolve host") || message.contains("UnknownHost")) return "No internet connection.";
         if (message.contains("timed out") || message.contains("timeout")) return "The connection timed out.";
         if (message.contains("HTTP ")) return "Mojang's server answered: " + message + ".";
-        return "The download did not finish (" + message + ").";
+        final long free = freeBytes();
+        return "The download did not finish (" + message + "). " + (free >= 0 ? "The phone has " + (free / (1024 * 1024)) + " MB free." : "");
     }
 
     /** The screen's one line of status: a stage with no bar, unless a download has numbers to show. */
@@ -200,6 +210,7 @@ public final class OfflineActivity extends Activity {
                 String failure = null;
                 try {
                     File game = new File(getFilesDir(), "game");
+                    if (!game.isDirectory() && !game.mkdirs()) throw new IOException("could not make the folder " + game.getAbsolutePath());
                     File jar = new File(game, "client-" + GAME_VERSION + ".jar");
                     JSONObject version = fetchVersionJson();
                     JSONObject client = version.getJSONObject("downloads").getJSONObject("client");
@@ -239,7 +250,7 @@ public final class OfflineActivity extends Activity {
                         downloadSounds(false, assetsDir);
                     }
                 } catch (Exception e) {
-                    failure = e.toString();
+                    failure = outOfSpace(e) ? "ENOSPC" : plainReason(e);
                 }
                 final String problem = failure;
                 runOnUiThread(new Runnable() {
@@ -248,11 +259,11 @@ public final class OfflineActivity extends Activity {
                         view.setBusy(false);
                         if (problem == null) {
                             accept(new File(getFilesDir(), "game/assets"));
-                        } else if (problem.contains("ENOSPC") || problem.contains("No space left")) {
+                        } else if (problem.equals("ENOSPC")) {
                             showNoSpace();
                         } else {
                             view.showError("Not finished", "The download stopped.",
-                                    "What happened", plainReason(new IOException(problem)) + " Press the button again: every file resumes where it stopped.",
+                                    "What happened", problem + " Press the button again: every file resumes where it stopped.",
                                     "Try again", "Choose a folder instead");
                         }
                     }
@@ -317,6 +328,10 @@ public final class OfflineActivity extends Activity {
      */
     private void downloadFile(String url, File target, String sha1, long size) throws Exception {
         File part = new File(target.getPath() + ".part");
+        // The folder the file goes in, made first: on a clean install nothing under files/ exists yet, and an open() into a
+        // folder that is not there fails with FileNotFoundException (whose errno text can say anything, ENOSPC included).
+        final File folder = part.getParentFile();
+        if (folder != null && !folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not make the folder " + folder.getAbsolutePath());
         Exception last = null;
         for (int attempt = 0; attempt < 5; ++attempt) {
             try {
@@ -390,7 +405,7 @@ public final class OfflineActivity extends Activity {
                 try {
                     downloadSounds(true, assetsDirNow());
                 } catch (Exception e) {
-                    failure = outOfSpace(e) ? "ENOSPC" : e.toString();
+                    failure = outOfSpace(e) ? "ENOSPC" : plainReason(e);
                 }
                 final String problem = failure;
                 runOnUiThread(new Runnable() {
@@ -401,7 +416,7 @@ public final class OfflineActivity extends Activity {
                             showNoSpace();
                         } else if (problem != null) {
                             view.showError("Not finished", "The music stopped.",
-                                    "What happened", plainReason(new IOException(problem)) + " Press Menu, then Add music and discs, to carry on.",
+                                    "What happened", problem + " Press Menu, then Add music and discs, to carry on.",
                                     "Try again", "Choose a folder instead");
                         } else {
                             accept(assets);
