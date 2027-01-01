@@ -71,6 +71,10 @@ public final class OfflineActivity extends Activity {
     private Button playButton;
     private File assets;
     private volatile boolean busy;
+    /** Where the assets came from, shown with "Ready" (the download, a jar, an asset index). */
+    private String source = "";
+    /** The versions found in a folder he picked, when none of them is the one this build expects. */
+    private List<String> versionFound;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -183,8 +187,11 @@ public final class OfflineActivity extends Activity {
                     File marker = new File(game, "assets-" + sha1 + ".ok");
                     if (!marker.isFile() || check(assetsDir) != null) {
                         status("Unpacking the game's assets…");
-                        extractAssets(jar, assetsDir);
+                        final int written = extractAssets(jar, assetsDir);
                         marker.createNewFile();
+                        source = "downloaded " + GAME_VERSION + ", " + written + " files";
+                    } else {
+                        source = "downloaded " + GAME_VERSION;
                     }
 
                     File data = new File(getFilesDir(), "data");
@@ -340,8 +347,23 @@ public final class OfflineActivity extends Activity {
     }
 
     /** The client jar carries the game's assets folder (textures, language files, fonts, splashes): about 6 MB of it. */
-    private void extractAssets(File jar, File outDir) throws IOException {
+    private int extractAssets(File jar, File outDir) throws IOException {
         ZipInputStream zip = new ZipInputStream(new java.io.FileInputStream(jar));
+        int expected = 0;
+        try {
+            java.util.zip.ZipFile count = new java.util.zip.ZipFile(jar);
+            try {
+                java.util.Enumeration<? extends ZipEntry> all = count.entries();
+                while (all.hasMoreElements()) {
+                    String n = all.nextElement().getName();
+                    if (n.startsWith("assets/") && !n.endsWith("/")) ++expected;
+                }
+            } finally {
+                count.close();
+            }
+        } catch (IOException e) {
+            expected = 0;  // (the count is a check, not a requirement)
+        }
         try {
             byte[] buffer = new byte[65536];
             ZipEntry entry;
@@ -362,6 +384,10 @@ public final class OfflineActivity extends Activity {
                 }
                 if (++written % 2000 == 0) say("Unpacking the game's assets… " + written + " files");
             }
+            if (expected > 0 && written != expected) {
+                throw new IOException("only " + written + " of " + expected + " files came out of the jar");
+            }
+            return written;
         } finally {
             zip.close();
         }
@@ -481,6 +507,7 @@ public final class OfflineActivity extends Activity {
      */
     private void useFolder(final File picked) {
         if (busy) return;
+        versionFound = null;
         if (check(picked) == null) {
             accept(picked);  // already an unpacked tree
             return;
@@ -523,6 +550,13 @@ public final class OfflineActivity extends Activity {
      */
     private String explainMissing(File picked) {
         StringBuilder text = new StringBuilder();
+        if (versionFound != null && !versionFound.isEmpty()) {
+            text.append("Found Minecraft ").append(join(versionFound)).append(" in ").append(picked.getAbsolutePath())
+                .append(", and this build expects ").append(GAME_VERSION).append(".\n")
+                .append("An older version has older sprites and the client stops on the first one it cannot find, so it is not unpacked.\n")
+                .append("Press \"Download the game files\" for the exact ").append(GAME_VERSION).append(" files (about 45 MB, once).");
+            return text.toString();
+        }
         text.append("Nothing usable in ").append(picked.getAbsolutePath()).append(".\n");
         text.append("Looked for: versions/*/*.jar, assets/objects + assets/indexes, assets/minecraft.\n");
         File out = new File(getFilesDir(), "game/assets");
@@ -533,6 +567,15 @@ public final class OfflineActivity extends Activity {
             text.append("Nothing was unpacked into ").append(out.getAbsolutePath()).append(".");
         }
         text.append("\nPick the launcher's folder (the one with versions and assets inside it), or use the download button.");
+        return text.toString();
+    }
+
+    private static String join(List<String> values) {
+        StringBuilder text = new StringBuilder();
+        for (String value : values) {
+            if (text.length() > 0) text.append(", ");
+            text.append(value);
+        }
         return text.toString();
     }
 
@@ -550,17 +593,30 @@ public final class OfflineActivity extends Activity {
         out.mkdirs();
 
         // 1. A version jar anywhere in those roots: the client jar carries assets/ (textures, language, fonts).
+        //    Only the version this build is made for is unpacked: an older jar has older sprites and the client
+        //    dies on the first one it cannot find, which is a worse experience than being told the version.
+        File exact = null;
+        List<String> versions = new ArrayList<String>();
         for (File root : roots) {
-            File jar = findVersionJar(root);
-            if (jar != null) {
-                File marker = new File(getFilesDir(), "game/assets-" + jar.getName() + "-" + jar.length() + ".ok");
-                if (!marker.isFile() || check(out) != null) {
-                    status("Unpacking the game's assets from " + jar.getName() + " …");
-                    extractAssets(jar, out);
-                    marker.createNewFile();
-                }
-                if (check(out) == null) return out;
+            for (File dir : versionDirs(root)) {
+                String version = dir.getName();
+                if (!versions.contains(version)) versions.add(version);
+                File jar = jarIn(dir);
+                if (jar != null && version.equals(GAME_VERSION) && exact == null) exact = jar;
             }
+        }
+        if (exact != null) {
+            File marker = new File(getFilesDir(), "game/assets-" + exact.getName() + "-" + exact.length() + ".ok");
+            if (!marker.isFile() || check(out) != null) {
+                status("Unpacking the game's assets from " + exact.getParentFile().getName() + "/" + exact.getName() + " …");
+                final int written = extractAssets(exact, out);
+                marker.createNewFile();
+                source = exact.getParentFile().getName() + " jar, " + written + " files";
+            }
+            if (check(out) == null) return out;
+        } else if (!versions.isEmpty()) {
+            versionFound = versions;
+            return null;  // (reported by explainMissing: do not unpack another version)
         }
 
         // 2. A launcher's asset store: assets/objects (hash names) + assets/indexes (name -> hash).
@@ -579,25 +635,24 @@ public final class OfflineActivity extends Activity {
         return null;
     }
 
-    /** versions/<name>/<name>.jar (the vanilla client jar), preferring the version Falcon is made for. */
-    private File findVersionJar(File root) {
+    /** versions/<name>/ folders under a folder he picked (empty when there are none). */
+    private List<File> versionDirs(File root) {
+        List<File> out = new ArrayList<File>();
         File versions = new File(root, "versions");
-        if (!versions.isDirectory()) return null;
+        if (!versions.isDirectory()) return out;
         File[] dirs = versions.listFiles();
-        if (dirs == null) return null;
+        if (dirs == null) return out;
         Arrays.sort(dirs);
-        File best = null;
-        for (File dir : dirs) {
-            if (!dir.isDirectory()) continue;
-            File[] files = dir.listFiles();
-            if (files == null) continue;
-            for (File file : files) {
-                if (!file.getName().endsWith(".jar")) continue;
-                if (file.getName().startsWith(GAME_VERSION)) return file;
-                if (best == null) best = file;
-            }
-        }
-        return best;
+        for (File dir : dirs) if (dir.isDirectory()) out.add(dir);
+        return out;
+    }
+
+    private File jarIn(File versionDir) {
+        File[] files = versionDir.listFiles();
+        if (files == null) return null;
+        Arrays.sort(files);
+        for (File file : files) if (file.getName().endsWith(".jar")) return file;
+        return null;
     }
 
     /** The folder that holds objects/ and indexes/ (the launcher's assets folder, or what he picked). */
@@ -642,12 +697,12 @@ public final class OfflineActivity extends Activity {
             if (name.startsWith("minecraft/sounds/")) continue;  // (the game runs without them)
             JSONObject object = objects.getJSONObject(name);
             String hash = object.getString("hash");
-            File source = new File(new File(store, "objects/" + hash.substring(0, 2)), hash);
+            File objectFile = new File(new File(store, "objects/" + hash.substring(0, 2)), hash);
             File target = new File(out, name);
-            if (!source.isFile()) { ++missing; continue; }
+            if (!objectFile.isFile()) { ++missing; continue; }
             File parent = target.getParentFile();
             if (parent != null) parent.mkdirs();
-            InputStream in = new java.io.FileInputStream(source);
+            InputStream in = new java.io.FileInputStream(objectFile);
             FileOutputStream stream = new FileOutputStream(target);
             try {
                 int n;
@@ -658,6 +713,7 @@ public final class OfflineActivity extends Activity {
             }
             if (++copied % 500 == 0) status("Building the assets… " + copied + " files");
         }
+        source = "asset index " + index.getName() + ", " + copied + " files" + (missing > 0 ? ", " + missing + " missing" : "");
         if (missing > 0) status("Building the assets… done (" + copied + " files, " + missing + " not in the object store)");
     }
 
@@ -694,7 +750,7 @@ public final class OfflineActivity extends Activity {
             @Override public void run() {
                 pathView.setText("Game files: " + assets.getAbsolutePath());
                 playButton.setEnabled(true);
-                status("Ready. Play starts the game offline.");
+                status("Ready. Play starts the game offline." + (source.isEmpty() ? "" : " (" + source + ")"));
             }
         });
         getSharedPreferences("falcon", MODE_PRIVATE).edit().putString("assets", root.getAbsolutePath()).apply();
