@@ -17,11 +17,16 @@ index 0cfac88..33091ba 100644
  if(WIN32)
      target_link_libraries(falcon_base PRIVATE windowscodecs)  # the system's picture codecs, for the WebP pictures Modrinth serves
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 86501c1..66da674 100644
+index 86501c1..b49099d 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
-@@ -21,9 +21,84 @@
+@@ -19,11 +19,147 @@
+ 
+ #include <array>
  #include <atomic>
++#include <cstdint>
++#include <string>
++#include <vector>
  #include <chrono>
  #include <condition_variable>
 +#include <cstdlib>
@@ -35,6 +40,10 @@ index 86501c1..66da674 100644
 +// phone's OpenGL ES. A shader pack needs desktop OpenGL 3.3 and GLSL 330, which a GLES driver does not have; nothing else in the
 +// game changes, and this file is the only place that talks to EGL. Every entry point is looked up in the app's own libEGL_mesa.so at
 +// the first use, so the ordinary build still links against, and uses, the system EGL.
++namespace falcon::android {
++void showError(const std::string& message);  // (defined below: the app's own dialog)
++}
++
 +namespace {
 +struct MesaEgl {
 +    void* library = nullptr;
@@ -54,6 +63,46 @@ index 86501c1..66da674 100644
 +    PFNEGLTERMINATEPROC terminate = nullptr;
 +};
 +
++// What the phone's Vulkan offers, in one line: whether an instance could be made at all and what devices it lists. Zink can do
++// nothing without this, so when the desktop context cannot be made this sentence is the answer to "why".
++std::string vulkanSummary() {
++#ifdef FALCON_HAS_VULKAN
++    void* library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++    if (library == nullptr) return "Vulkan: the system has no libvulkan.so";
++    const auto create = reinterpret_cast<PFN_vkCreateInstance>(dlsym(library, "vkCreateInstance"));
++    const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(dlsym(library, "vkEnumeratePhysicalDevices"));
++    const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(dlsym(library, "vkGetPhysicalDeviceProperties"));
++    if (create == nullptr || enumerate == nullptr || properties == nullptr) return "Vulkan: the loader has no vkCreateInstance";
++    VkApplicationInfo app{};
++    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
++    app.apiVersion = VK_API_VERSION_1_1;
++    VkInstanceCreateInfo info{};
++    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
++    info.pApplicationInfo = &app;
++    VkInstance instance = VK_NULL_HANDLE;
++    const VkResult made = create(&info, nullptr, &instance);
++    if (made != VK_SUCCESS) return "Vulkan: no instance (VkResult " + std::to_string(static_cast<int>(made)) + ")";
++    std::uint32_t count = 0;
++    enumerate(instance, &count, nullptr);
++    if (count == 0) {
++        return "Vulkan: instance made, no device";
++    }
++    std::vector<VkPhysicalDevice> devices(count);
++    enumerate(instance, &count, devices.data());
++    VkPhysicalDeviceProperties props{};
++    properties(devices[0], &props);
++    std::string text = "Vulkan: " + std::to_string(count) + " device";
++    if (count > 1) text += "s";
++    text += ", " + std::string(props.deviceName);
++    text += ", driver API " + std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(props.apiVersion));
++    text += ", driver " + std::to_string(VK_VERSION_MAJOR(props.driverVersion)) + "." + std::to_string(VK_VERSION_MINOR(props.driverVersion)) + "." +
++            std::to_string(VK_VERSION_PATCH(props.driverVersion));
++    return text;
++#else
++    return "Vulkan: this build has no Vulkan support";
++#endif
++}
++
 +MesaEgl& mesaEgl() {
 +    static MesaEgl api = [] {
 +        MesaEgl e;
@@ -61,9 +110,23 @@ index 86501c1..66da674 100644
 +        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
 +        setenv("GALLIUM_DRIVER", "zink", 0);
 +        setenv("ZINK_DESCRIPTORS", "lazy", 0);  // (the usual Zink tuning: fewer descriptor sets made per draw)
++        // Mesa looks for its gallium driver (libgallium_dri.so, which is Zink in this build) beside the libraries it was given,
++        // and the app's own library folder is not on the loader's search path for that name: point it there explicitly, from the
++        // place this very library was loaded from.
++        Dl_info self{};
++        if (dladdr(reinterpret_cast<void*>(&mesaEgl), &self) != 0 && self.dli_fname != nullptr) {
++            const std::string path(self.dli_fname);
++            const std::size_t slash = path.find_last_of('/');
++            if (slash != std::string::npos) {
++                const std::string folder = path.substr(0, slash);
++                setenv("LIBGL_DRIVERS_PATH", folder.c_str(), 0);
++                setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
++            }
++        }
 +        e.library = dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL);
 +        if (e.library == nullptr) {
 +            __android_log_print(ANDROID_LOG_ERROR, "falcon", "this build has no Zink EGL: %s", dlerror());
++            falcon::android::showError(std::string("The Zink build's own EGL library would not load: ") + dlerror());
 +            return e;
 +        }
 +        const auto load = [&e](const char* name) { return dlsym(e.library, name); };
@@ -105,7 +168,7 @@ index 86501c1..66da674 100644
  
  struct GLFWmonitor {
      int unused = 0;
-@@ -223,7 +298,12 @@ void glfwWindowHintString(int, const char*) {}
+@@ -223,7 +359,12 @@ void glfwWindowHintString(int, const char*) {}
  GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
      auto& s = state();
      const bool noContext = g_clientApi == GLFW_NO_API;
@@ -118,7 +181,7 @@ index 86501c1..66da674 100644
      {   // the app starts the game once it has a surface; one that went away again is waited for
          std::unique_lock<std::mutex> lock(s.mutex);
          s.changed.wait_for(lock, std::chrono::seconds(10), [&] { return (s.surfaceChanged && s.pending != nullptr) || s.current != nullptr; });
-@@ -236,14 +316,27 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -236,14 +377,27 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
          s.window->vulkan = true;
          return s.window;
      }
@@ -147,7 +210,7 @@ index 86501c1..66da674 100644
                                   EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth, EGL_STENCIL_SIZE, depth == 24 ? 8 : 0, EGL_NONE};
          if (eglChooseConfig(s.display, wanted, &s.config, 1, &count) && count > 0) break;
      }
-@@ -251,11 +344,28 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -251,11 +405,30 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
          falcon::android::log("no suitable EGL configuration");
          return nullptr;
      }
@@ -167,6 +230,8 @@ index 86501c1..66da674 100644
 +        }
 +        if (s.context == EGL_NO_CONTEXT) {
 +            falcon::android::log("Zink gave no desktop OpenGL context");
++            falcon::android::showError("The Zink build could not make a desktop OpenGL context on this phone.\n\n" + vulkanSummary() +
++                                       "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
 +            return nullptr;
 +        }
 +    } else
@@ -181,7 +246,7 @@ index 86501c1..66da674 100644
      }
      {
          std::lock_guard<std::mutex> lock(s.mutex);
-@@ -268,7 +378,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+@@ -268,7 +441,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
      }
      if (s.surface == EGL_NO_SURFACE) return nullptr;
      s.window = new GLFWwindow();
@@ -193,7 +258,7 @@ index 86501c1..66da674 100644
      return s.window;
  }
  
-@@ -301,6 +415,18 @@ void glfwMakeContextCurrent(GLFWwindow* window) {
+@@ -301,6 +478,18 @@ void glfwMakeContextCurrent(GLFWwindow* window) {
  }
  
  GLFWglproc glfwGetProcAddress(const char* name) {
