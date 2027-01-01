@@ -1,0 +1,69 @@
+From 538c091cb3965ee831758356d462d8c20d8e85b3 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:50:59 +0200
+Subject: [PATCH] 0030-the-graphics-api-row-fits-and-says-vulkan
+
+---
+ src/game/options_video_screens.cpp | 15 +++++++++++++++
+ src/gfx/graphics_api.cpp           |  7 +++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 44e5728..a1a5d25 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -845,7 +845,11 @@ void VideoSettingsScreen::refreshShaderPacks() {
+ 
+ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
+     if (!gfxCaps().shaderPacks) {
++#ifdef __ANDROID__
++        shaderNote_ = "Shader packs need the Vulkan renderer here (Video Settings > Video > Graphics API, then Apply and start the game again).";
++#else
+         shaderNote_ = "Shader packs need the OpenGL or Direct3D 9 renderer (Video Settings > Video > Graphics API).";
++#endif
+         return;
+     }
+     // The empty id is "no pack": it must be handled before the lookup, or turning packs off would say
+@@ -935,6 +939,16 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+     // do that: the Vulkan renderer runs its own precompiled shaders and the software renderer has no
+     // compiler for a pack's. The page says what to switch instead of listing packs that cannot run.
+     if (!gfxCaps().shaderPacks) {
++#ifdef __ANDROID__
++        // (on a phone the renderer that runs packs is Vulkan: the OpenGL here is OpenGL ES, which has no pack compiler)
++        const std::string title = "Shaders need the Vulkan renderer";
++        int y = l.listY + l.listHeight / 2 - 20;
++        g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
++        y += 18;
++        for (const char* line : {"The OpenGL ES renderer only runs Falcon's own compiled shaders.",
++                                 "Set Graphics API to Vulkan (Video Settings > Video), press Apply,",
++                                 "start the game again, then come back here to choose a pack."}) {
++#else
+         const std::string title = "Shaders need the OpenGL or Direct3D 9 renderer";
+         int y = l.listY + l.listHeight / 2 - 20;
+         g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
+@@ -942,6 +956,7 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+         for (const char* line : {"This renderer only runs Falcon's own compiled shaders.",
+                                  "Switch Graphics API to OpenGL or Direct3D 9 (Video Settings > Video),",
+                                  "then come back here to choose or install a pack."}) {
++#endif
+             g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
+             y += 12;
+         }
+diff --git a/src/gfx/graphics_api.cpp b/src/gfx/graphics_api.cpp
+index c8c24cb..f9594b1 100644
+--- a/src/gfx/graphics_api.cpp
++++ b/src/gfx/graphics_api.cpp
+@@ -65,6 +65,13 @@ std::string_view graphicsApiTranslationKey(GraphicsApi api) {
+ }
+ 
+ std::string_view graphicsApiName(GraphicsApi api) {
++#ifdef __ANDROID__
++    // A phone's row is one line of a list, and the desktop names do not fit in it: "Prefer Vulkan (Experimental)" scrolled
++    // out of the box and read as "n (Experimental". There is nothing to prefer on a phone either: the ES driver is the only
++    // OpenGL there is.
++    if (api == GraphicsApi::OpenGL) return "OpenGL ES";
++    if (api == GraphicsApi::Vulkan) return "Vulkan (Experimental)";
++#endif
+     const ApiRow* row = rowOf(api);
+     return row != nullptr ? row->name : "OpenGL";
+ }
