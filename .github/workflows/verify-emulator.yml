@@ -166,18 +166,22 @@ jobs:
           # the rail: each page, in the order a finger would reach it, with the glide recorded
           "$adb" shell rm -f /sdcard/nav.mp4
           ("$adb" shell screenrecord --time-limit 12 --bit-rate 3000000 /sdcard/nav.mp4 > /dev/null 2>&1 &)
-          "$adb" shell input tap 1499 989   # FILES
+          # the rail: five rows down the left edge at 2340x1080, ~113 px apart from y=209
+          "$adb" shell input tap 200 378    # Mods
           sleep 2
-          "$adb" exec-out screencap -p > emulator/state-5-files.png
-          "$adb" shell input tap 2059 989   # SETTINGS
+          "$adb" exec-out screencap -p > emulator/state-5-mods.png
+          "$adb" shell input tap 200 491    # Shaders
           sleep 2
-          "$adb" exec-out screencap -p > emulator/state-6-settings.png
-          "$adb" shell input tap 939 989    # SHADERS
+          "$adb" exec-out screencap -p > emulator/state-6-shaders.png
+          "$adb" shell input tap 200 604    # Logs
           sleep 2
-          "$adb" exec-out screencap -p > emulator/state-7-shaders.png
-          "$adb" shell input tap 379 989    # back to PLAY
+          "$adb" exec-out screencap -p > emulator/state-7-logs.png
+          "$adb" shell input tap 200 717    # Settings
           sleep 2
-          "$adb" exec-out screencap -p > emulator/state-8-play.png
+          "$adb" exec-out screencap -p > emulator/state-8-settings.png
+          "$adb" shell input tap 200 265    # back to Play
+          sleep 2
+          "$adb" exec-out screencap -p > emulator/state-9-play.png
           sleep 3
           "$adb" pull /sdcard/nav.mp4 emulator/nav.mp4 > /dev/null 2>&1 || true
           "$adb" pull /sdcard/rec.mp4 emulator/recording.mp4 > /dev/null 2>&1 || true
