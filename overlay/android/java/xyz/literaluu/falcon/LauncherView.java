@@ -102,6 +102,7 @@ final class LauncherView extends View {
     private final RectF modsFolderRect = new RectF();
     private final List<RectF> settingRects = new ArrayList<RectF>();
     private final List<RectF> renderCards = new ArrayList<RectF>();
+    private final List<List<String>> renderLines = new ArrayList<List<String>>();
     private final RectF cancelRect = new RectF();
 
     private int mode = EMPTY;
@@ -326,20 +327,58 @@ final class LauncherView extends View {
             settingRects.add(new RectF(left, top, left + tileW, top + dp(66)));
         }
 
-        // the Rendering mode page: one card per mode, full width, and the way back under them
+        // The Rendering mode page: one card per mode, full width, each as tall as its own description needs. Two lines
+        // where the room allows, one where it does not, so nothing overlaps and nothing is cut in the middle of a word.
         renderCards.clear();
+        renderLines.clear();
+        final String[] notes = renderNotes();
+        final float descWidth = contentW - dp(62);
         final float cardsTop = renderTop();
-        final float cardsRoom = Math.max(dp(46), bottomBarTop - dp(62) - cardsTop);
-        final float cardH = Math.min(dp(72), (cardsRoom - dp(16)) / 3f);
-        for (int i = 0; i < 3; ++i) {
-            final float top = cardsTop + i * (cardH + dp(8));
-            renderCards.add(new RectF(contentX, top, contentRight, top + cardH));
+        final float room = Math.max(dp(40), bottomBarTop - dp(58) - cardsTop);
+        for (int pass = 2; pass >= 1; --pass) {
+            final List<List<String>> lines = new ArrayList<List<String>>();
+            float total = 0f;
+            for (String note : notes) {
+                final List<String> wrapped = wrap(note, 10, sans, 0f, descWidth);
+                final List<String> kept = new ArrayList<String>(wrapped.subList(0, Math.min(wrapped.size(), pass)));
+                if (wrapped.size() > kept.size()) {  // (the rest of the sentence, cut at a character with an ellipsis)
+                    final StringBuilder rest = new StringBuilder();
+                    for (int i = pass - 1; i < wrapped.size(); ++i) rest.append(i > pass - 1 ? " " : "").append(wrapped.get(i));
+                    kept.set(pass - 1, ellipsis(rest.toString(), 10, descWidth));
+                }
+                lines.add(kept);
+                total += cardHeight(kept.size()) + dp(8);
+            }
+            if (total > room && pass > 1) continue;
+            float y = cardsTop;
+            for (List<String> kept : lines) {
+                final float height = cardHeight(kept.size());
+                renderCards.add(new RectF(contentX, y, contentRight, y + height));
+                renderLines.add(kept);
+                y += height + dp(8);
+            }
+            final float cancelTop = Math.min(y + dp(2), bottomBarTop - dp(48));
+            cancelRect.set(contentX, cancelTop, contentX + Math.min(contentW, dp(150)), cancelTop + dp(40));
+            break;
         }
-        cancelRect.set(contentX, bottomBarTop - dp(52), contentX + Math.min(contentW, dp(150)), bottomBarTop - dp(16));
     }
 
-    /** Where the Rendering mode cards start: under the page's title, its one line, and the GPU line. */
-    private float renderTop() { return contentTop() + dp(58); }
+    /** A card's height for the number of description lines it carries. */
+    private float cardHeight(int lines) { return dp(9) + dp(15) + dp(3) + lines * dp(12) + dp(9); }
+
+    /** Where the Rendering mode cards start: under the page's own title, its line, and the GPU line. */
+    private float renderTop() { return dp(80); }
+
+    /** The three modes this build knows, and the one line each that says what it is. */
+    private String[] renderNotes() {
+        return new String[]{
+                "The phone's own OpenGL ES driver. Shader packs need desktop GL, so they stay off here.",
+                vulkanNote.isEmpty()
+                        ? "Falcon's own Vulkan renderer. If it cannot start, the game says why and draws with OpenGL ES."
+                        : vulkanNote,
+                "Desktop OpenGL through Vulkan. It is the separate Falcon Zink test app, not this one.",
+        };
+    }
 
     private boolean moving() {
         return since(transitionStart, 220) < 1f || since(pageStart, 200) < 1f
@@ -478,7 +517,7 @@ final class LauncherView extends View {
         drawMountain(canvas, w, h);
         final int saved = canvas.saveLayerAlpha(0, 0, w, h, (int) (255 * (0.35f + 0.65f * t)));
         canvas.translate((1f - t) * dp(14) * direction, 0f);
-        drawHeader(canvas);
+        if (page != PAGE_RENDER) drawHeader(canvas);  // (the Rendering mode page carries its own title instead)
         if (page == PAGE_MODS) drawMods(canvas);
         else if (page == PAGE_SHADERS) drawShaders(canvas);
         else if (page == PAGE_LOGS) drawLogs(canvas);
@@ -675,30 +714,23 @@ final class LauncherView extends View {
     }
 
     private void drawRender(Canvas canvas) {
-        pageTitle(canvas, "Rendering mode", "Uses the phone's own GPU driver. Applies on the next launch.");
-        text(canvas, gpuText.isEmpty() ? "GPU: reading the driver..." : gpuText, contentX, contentTop() + dp(44), 9.5f, kMuted, mono, 0.01f);
+        text(canvas, "Rendering mode", contentX, dp(34), Math.max(17f, dpToWidth(0.024f)), kText, sans, -0.01f);
+        text(canvas, "Uses the phone's own GPU driver. Applies on the next launch.", contentX, dp(54), 10.5f, kMuted, mono, 0.02f);
+        final String gpu = gpuText.isEmpty() ? "GPU: reading the driver..." : gpuText;
+        text(canvas, ellipsis(gpu, 9.5f, contentW), contentX, dp(70), 9.5f, kMuted, mono, 0.01f);
         final String[] titles = {"OpenGL ES", "Vulkan / experimental", "Vulkan / Zink test"};
-        final String[] notes = {
-                "The phone's own OpenGL ES driver: the game's compiled shaders. Shader packs need desktop GL, so they stay off here.",
-                vulkanNote.isEmpty()
-                        ? "Falcon's own Vulkan renderer, tried rather than refused. If it cannot start, the game draws with OpenGL ES and says why."
-                        : vulkanNote,
-                "Desktop OpenGL through the phone's Vulkan driver. It is the separate Falcon Zink test app, so this build cannot start it.",
-        };
         for (int i = 0; i < renderCards.size() && i < titles.length; ++i) {
             final RectF rect = renderCards.get(i);
             final boolean selected = renderMode == i;
             final boolean available = i < 2;  // (the Zink path is another app: the card says so instead of vanishing)
             paint.setColor(selected ? kPanel3 : kPanel2);
             canvas.drawRect(rect, paint);
-            if (selected) {
-                stroke.setColor(kBrand);
-                stroke.setStyle(Paint.Style.STROKE);
-                stroke.setStrokeWidth(dp(1.5f));
-                canvas.drawRect(rect.left + dp(1), rect.top + dp(1), rect.right - dp(1), rect.bottom - dp(1), stroke);
-                stroke.setStyle(Paint.Style.FILL);
-            }
-            final float cx = rect.left + dp(24), cy = rect.centerY();
+            stroke.setColor(selected ? kBrand : kLine);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(selected ? dp(1.5f) : dp(1));
+            canvas.drawRect(rect.left + dp(1), rect.top + dp(1), rect.right - dp(1), rect.bottom - dp(1), stroke);
+            stroke.setStyle(Paint.Style.FILL);
+            final float cx = rect.left + dp(24), cy = rect.top + dp(9) + dp(9);
             stroke.setColor(selected ? kBrand : (available ? kMuted : kOff));
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(dp(1.4f));
@@ -708,9 +740,13 @@ final class LauncherView extends View {
                 paint.setColor(kBrand);
                 canvas.drawCircle(cx, cy, dp(3.6f), paint);
             }
-            final float titleY = rect.top + rect.height() * 0.40f;
-            text(canvas, titles[i], rect.left + dp(44), titleY, 12.5f, available ? kText : kMuted, sans, 0.01f);
-            text(canvas, ellipsis(notes[i], 10, rect.width() - dp(58)), rect.left + dp(44), titleY + dp(19), 10, kMuted, sans, 0f);
+            text(canvas, titles[i], rect.left + dp(44), rect.top + dp(9) + dp(11), 12f, available ? kText : kMuted, sans, 0.01f);
+            final List<String> lines = i < renderLines.size() ? renderLines.get(i) : new ArrayList<String>();
+            float lineY = rect.top + dp(9) + dp(15) + dp(3) + dp(9);
+            for (String line : lines) {
+                text(canvas, line, rect.left + dp(44), lineY, 10, kMuted, sans, 0f);
+                lineY += dp(12);
+            }
         }
         paint.setColor(pressedId == 43 ? kPanel3 : kPanel2);
         canvas.drawRect(cancelRect, paint);

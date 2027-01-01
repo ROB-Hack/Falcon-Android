@@ -124,12 +124,7 @@ public final class OfflineActivity extends Activity {
         autoplay = getIntent() != null && getIntent().getBooleanExtra("autoplay", false);
         final boolean autoDownload = getIntent() != null && getIntent().getBooleanExtra("download", false);
         // --es page render opens the Rendering mode page at once, so a screenshot check does not depend on tapping a tile.
-        final boolean showRenderPage = getIntent() != null && "render".equals(getIntent().getStringExtra("page"));
-        if (showRenderPage) {
-            view.postDelayed(new Runnable() {
-                @Override public void run() { view.openRenderPage(); }
-            }, 800);
-        }
+        openRequestedPage(getIntent(), 800);
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty()) {
             useFolder(new File(fromIntent));
@@ -935,6 +930,22 @@ public final class OfflineActivity extends Activity {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) browse(defaultFolder());
             else status("Falcon needs read access to the folder holding the game files.");
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // (the activity is singleTask: a second start reaches this instance, not onCreate)
+        openRequestedPage(intent, 400);
+    }
+
+    /** A start that names a page opens it: --es page render, for the screenshot check. */
+    private void openRequestedPage(Intent intent, int delayMillis) {
+        if (intent == null || !"render".equals(intent.getStringExtra("page"))) return;
+        view.postDelayed(new Runnable() {
+            @Override public void run() { view.openRenderPage(); }
+        }, delayMillis);
     }
 
     @Override
