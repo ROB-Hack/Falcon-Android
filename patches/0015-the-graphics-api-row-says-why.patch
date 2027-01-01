@@ -1,5 +1,16 @@
+From 8a835cd37167d463c1364b57fee9b513358e464d Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0015-the-graphics-api-row-says-why
+
+---
+ include/falcon/gfx/graphics_api.hpp |  2 ++
+ src/game/options_video_screens.cpp  |  4 +++-
+ src/gfx/graphics_api.cpp            | 20 ++++++++++++++------
+ 3 files changed, 19 insertions(+), 7 deletions(-)
+
 diff --git a/include/falcon/gfx/graphics_api.hpp b/include/falcon/gfx/graphics_api.hpp
-index f9cd7a06..2897a14d 100644
+index f9cd7a0..2897a14 100644
 --- a/include/falcon/gfx/graphics_api.hpp
 +++ b/include/falcon/gfx/graphics_api.hpp
 @@ -46,5 +46,7 @@ inline constexpr int kGraphicsApiCount = 7;
@@ -11,10 +22,10 @@ index f9cd7a06..2897a14d 100644
  
  }  // namespace falcon
 diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
-index 21c05578..2d138ce7 100644
+index e1b94f4..1bb4575 100644
 --- a/src/game/options_video_screens.cpp
 +++ b/src/game/options_video_screens.cpp
-@@ -293,7 +293,9 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
+@@ -292,7 +292,9 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
              const std::string key(graphicsApiTranslationKey(api));
              const std::string translated = tr(key);
              // (the game's language files name OpenGL and Vulkan only: a newer API shows the name its backend gives it instead of a raw key)
@@ -26,7 +37,7 @@ index 21c05578..2d138ce7 100644
          }
          auto& option = b.cycle(0, 1, tr("options.graphicsApi"), tip + "\n\n" + tr("options.graphicsApi.restart"), Impact::None, std::move(labels), &GameOptions::graphicsApi, false);
 diff --git a/src/gfx/graphics_api.cpp b/src/gfx/graphics_api.cpp
-index 9dbcf97f..c8c24cbb 100644
+index 9dbcf97..c8c24cb 100644
 --- a/src/gfx/graphics_api.cpp
 +++ b/src/gfx/graphics_api.cpp
 @@ -120,8 +120,9 @@ std::string graphicsApiTooltip(GraphicsApi api) {

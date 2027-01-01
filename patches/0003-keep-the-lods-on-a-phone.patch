@@ -1,8 +1,17 @@
+From 693742f8caba67968ccb722f6286a7d54879df1d Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:05 +0200
+Subject: [PATCH] 0003-keep-the-lods-on-a-phone
+
+---
+ src/client.cpp | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
 diff --git a/src/client.cpp b/src/client.cpp
-index c95e16b4..1bf93dea 100644
+index 0d4e6ee..b841931 100644
 --- a/src/client.cpp
 +++ b/src/client.cpp
-@@ -384,11 +384,40 @@ int Client::run() {
+@@ -385,11 +385,40 @@ int Client::run() {
          VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
          gameOptions.renderDistance = 6;
      }

@@ -1,8 +1,17 @@
+From c57020d380ab0fbe867caa1f3e92b7e6737a4931 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:05 +0200
+Subject: [PATCH] 0001-offline-build-without-ownership-check
+
+---
+ CMakeLists.txt | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 265c93cf..e0690806 100644
+index 09e8759..04a5226 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -975,7 +975,11 @@ if(ANDROID)
+@@ -980,7 +980,11 @@ if(ANDROID)
      # The game inside the app: main() runs on a thread the app starts (android/native/game_jni.cpp), and it is the licensed client.
      add_library(falcon_client SHARED src/main.cpp android/native/game_jni.cpp)
      set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=falconMain")

@@ -1,3 +1,12 @@
+From 5cd1f1a192911cc7e18f56718818ae46fccc6bf7 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0027-the-start-up-steps-are-called-what-they-are
+
+---
+ src/platform/android/glfw_android.cpp | 47 ++++++++++++++-------------
+ 1 file changed, 24 insertions(+), 23 deletions(-)
+
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
 index baaf51d..d740581 100644
 --- a/src/platform/android/glfw_android.cpp

@@ -1,5 +1,16 @@
+From 6c87b08024614d478acba7d28e1125f52ce1271f Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0014-the-dialog-says-what-vulkan-offers
+
+---
+ include/falcon/platform/android.hpp   |  3 ++
+ src/platform/android/glfw_android.cpp | 46 +++++++++++++++++++++++++++
+ src/platform/window.cpp               |  7 +++-
+ 3 files changed, 55 insertions(+), 1 deletion(-)
+
 diff --git a/include/falcon/platform/android.hpp b/include/falcon/platform/android.hpp
-index 75e5275b..230cdcc3 100644
+index 75e5275..230cdcc 100644
 --- a/include/falcon/platform/android.hpp
 +++ b/include/falcon/platform/android.hpp
 @@ -37,6 +37,9 @@ void setHost(Host host);
@@ -13,7 +24,7 @@ index 75e5275b..230cdcc3 100644
  void showKeyboard(bool show);
  void openUrl(const std::string& url);
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index b49099de..3ededc4f 100644
+index b49099d..3ededc4 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
 @@ -24,6 +24,7 @@
@@ -113,7 +124,7 @@ index b49099de..3ededc4f 100644
              falcon::android::showError("The Zink build could not make a desktop OpenGL context on this phone.\n\n" + vulkanSummary() +
                                         "\n\nThat line is what Mesa had to work with; the ordinary build uses the phone's own OpenGL ES.");
 diff --git a/src/platform/window.cpp b/src/platform/window.cpp
-index 2767ebd7..3bc15639 100644
+index 2767ebd..3bc1563 100644
 --- a/src/platform/window.cpp
 +++ b/src/platform/window.cpp
 @@ -234,7 +234,12 @@ Window::Window(int width, int height, const std::string& title, bool background,

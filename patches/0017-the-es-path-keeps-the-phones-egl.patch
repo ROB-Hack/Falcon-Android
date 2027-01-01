@@ -1,3 +1,12 @@
+From 1f17d767b30b2f74111700e2bdba3b8cddddec08 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0017-the-es-path-keeps-the-phones-egl
+
+---
+ src/platform/android/glfw_android.cpp | 79 +++++++++++++++++++--------
+ 1 file changed, 56 insertions(+), 23 deletions(-)
+
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
 index 3ededc4..0a9ddec 100644
 --- a/src/platform/android/glfw_android.cpp

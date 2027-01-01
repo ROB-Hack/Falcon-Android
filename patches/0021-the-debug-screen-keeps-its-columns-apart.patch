@@ -1,3 +1,12 @@
+From f6699c0a376281203cf4a9c37444e47f2b0175a5 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0021-the-debug-screen-keeps-its-columns-apart
+
+---
+ src/game/game_session_f3.cpp | 21 +++++++++++++++++----
+ 1 file changed, 17 insertions(+), 4 deletions(-)
+
 diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
 index 1c979d2..dcd7ef3 100644
 --- a/src/game/game_session_f3.cpp

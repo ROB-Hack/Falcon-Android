@@ -1,5 +1,14 @@
+From fb211699d40f9b8c5f99dd7d31d783e92c083189 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:05 +0200
+Subject: [PATCH] 0005-the-highest-fps-test-keeps-the-phones-lods
+
+---
+ src/game/fps_test.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
 diff --git a/src/game/fps_test.cpp b/src/game/fps_test.cpp
-index 277d814e..94ea21f3 100644
+index 277d814..94ea21f 100644
 --- a/src/game/fps_test.cpp
 +++ b/src/game/fps_test.cpp
 @@ -32,7 +32,11 @@ void applyLowest(GameOptions& o) {

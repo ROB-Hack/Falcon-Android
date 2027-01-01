@@ -4,8 +4,9 @@ An installable Android APK of **Falcon**, the from-scratch C++20 reimplementatio
 Edition client, built for arm64 phones from the upstream source.
 
 - Upstream: <https://github.com/itarqos5/Falcon>
-- Built from upstream commit `e9303b45d1e81d009797245c45040ea67eac2370` (2026-12-31)
+- Built from upstream commit `e48d869fb7fcda53186168314d84de04cc4d42f6` (2027-01-01)
 - Falcon version: 1.5.2
+- Licence: GNU GPL version 3, with upstream's attribution term (`LICENSE-Falcon.md`, `LICENSE-GPL-3.0.md`)
 
 Falcon is not mine. All of the client, and **all of the Android support it already carries**, is upstream's
 work, written by Falcon's authors. This repository adds nothing to their code.
@@ -19,8 +20,10 @@ work, written by Falcon's authors. This repository adds nothing to their code.
 
 The patches this repository carries are listed in `patches/` and applied to the pinned upstream commit at build time: the
 offline start (no account), the phone defaults for LODs, the LOD gate's own explanation on the debug screen, a folder
-button that opens a folder on Android, the desktop-OpenGL-through-Zink test build, and a Graphics API row that offers
-Vulkan and says why a driver refuses it. Each one is small and each one is ours; none of them changes what Falcon is.
+button that opens a folder on Android, the desktop-OpenGL-through-Zink test build, a Graphics API row that offers Vulkan
+and says why a driver refuses it, and the debug screen's targeted-block line. Each one is small and each one is ours; none
+of them changes what Falcon is. Shader packs on Vulkan are upstream's own work (`src/vulkan/vk_compile.cpp`, since
+commit 3edb7fe); this repository does not carry a compiler of its own.
 
 ## The APK
 

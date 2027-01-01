@@ -1,5 +1,14 @@
+From 8adccd8330f8bb02aef32c3d001886ce3d735b9f Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0007-package-an-extra-library-set
+
+---
+ android/build_apk.sh | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
 diff --git a/android/build_apk.sh b/android/build_apk.sh
-index e540cb41..927b61e0 100755
+index e540cb4..927b61e 100755
 --- a/android/build_apk.sh
 +++ b/android/build_apk.sh
 @@ -30,8 +30,15 @@ for library in libfalcon_game.so libfalcon_launcher.so; do

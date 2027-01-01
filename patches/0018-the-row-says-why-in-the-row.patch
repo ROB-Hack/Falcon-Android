@@ -1,8 +1,17 @@
+From afe8f51590e432ca463fd927503e8b90a0aca94e Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0018-the-row-says-why-in-the-row
+
+---
+ src/game/options_video_screens.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
 diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
-index 735e1885..961e92d4 100644
+index 13f556d..44e5728 100644
 --- a/src/game/options_video_screens.cpp
 +++ b/src/game/options_video_screens.cpp
-@@ -294,7 +294,10 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
+@@ -293,7 +293,10 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
              const std::string translated = tr(key);
              // (the game's language files name OpenGL and Vulkan only: a newer API shows the name its backend gives it instead of a raw key)
              std::string label = translated == key ? std::string(graphicsApiName(api)) : translated;

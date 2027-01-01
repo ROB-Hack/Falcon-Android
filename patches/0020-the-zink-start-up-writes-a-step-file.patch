@@ -1,3 +1,12 @@
+From da03f19f6384769c757c1ff63a05da77cb3e2306 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0020-the-zink-start-up-writes-a-step-file
+
+---
+ src/platform/android/glfw_android.cpp | 62 +++++++++++++++++++++++++--
+ 1 file changed, 58 insertions(+), 4 deletions(-)
+
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
 index 0a9ddec..baaf51d 100644
 --- a/src/platform/android/glfw_android.cpp

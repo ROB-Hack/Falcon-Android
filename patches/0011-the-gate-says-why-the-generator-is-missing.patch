@@ -1,5 +1,15 @@
+From 545197e288688c76f86276a47a7235ffefd36259 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0011-the-gate-says-why-the-generator-is-missing
+
+---
+ src/game/game_session.cpp          | 21 ++++++++++++++++++++-
+ src/game/game_session_internal.hpp |  4 ++++
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
 diff --git a/src/game/game_session.cpp b/src/game/game_session.cpp
-index f39e792c..58725cb9 100644
+index f39e792..58725cb 100644
 --- a/src/game/game_session.cpp
 +++ b/src/game/game_session.cpp
 @@ -219,14 +219,27 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
@@ -52,7 +62,7 @@ index f39e792c..58725cb9 100644
  // itself, nothing built). Every loader of this session reads through this one root, so the world generation, the loot tables,
  // the tags, the advancements and the rest all see the packs.
 diff --git a/src/game/game_session_internal.hpp b/src/game/game_session_internal.hpp
-index 06d774d9..4fdb9303 100644
+index 06d774d..4fdb930 100644
 --- a/src/game/game_session_internal.hpp
 +++ b/src/game/game_session_internal.hpp
 @@ -176,6 +176,10 @@ inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y,

@@ -1,3 +1,15 @@
+From e28e2c95bf9dbe78ac55f8df3bcdd38803140d63 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0029-the-debug-screen-cuts-the-tag-list
+
+---
+ include/falcon/game/game_session.hpp |  1 +
+ src/game/game_session_debug.cpp      |  5 +++++
+ src/game/game_session_f3.cpp         | 15 ++++-----------
+ src/game/key_mappings.cpp            |  1 +
+ 4 files changed, 11 insertions(+), 11 deletions(-)
+
 diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
 index 49028f8..0fe7576 100644
 --- a/include/falcon/game/game_session.hpp

@@ -1,5 +1,14 @@
+From a60115e9382d6abb32bd2c5cadcd847fde03dab2 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0019-the-backend-is-tried-not-pre-refused
+
+---
+ src/gfx/gfx_backend.cpp | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
 diff --git a/src/gfx/gfx_backend.cpp b/src/gfx/gfx_backend.cpp
-index 8c5e2f1d..dd956f4b 100644
+index 8c5e2f1..dd956f4 100644
 --- a/src/gfx/gfx_backend.cpp
 +++ b/src/gfx/gfx_backend.cpp
 @@ -122,10 +122,14 @@ bool gfxStart(GraphicsApi api, GLFWwindow* window, bool presentable, bool vsync,

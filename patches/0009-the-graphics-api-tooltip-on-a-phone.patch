@@ -1,5 +1,14 @@
+From f0351b7a44d4c2bedbfba1a15b4925940edd4a78 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0009-the-graphics-api-tooltip-on-a-phone
+
+---
+ src/gfx/graphics_api.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
 diff --git a/src/gfx/graphics_api.cpp b/src/gfx/graphics_api.cpp
-index 865a8e0b..9dbcf97f 100644
+index 865a8e0..9dbcf97 100644
 --- a/src/gfx/graphics_api.cpp
 +++ b/src/gfx/graphics_api.cpp
 @@ -110,6 +110,16 @@ std::string graphicsApiTooltip(GraphicsApi api) {

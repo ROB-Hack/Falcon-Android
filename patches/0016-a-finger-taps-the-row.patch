@@ -1,8 +1,17 @@
+From 7f5e33ae413fee0159db349d7bb804321fe3034f Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:29:06 +0200
+Subject: [PATCH] 0016-a-finger-taps-the-row
+
+---
+ src/game/options_video_screens.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
 diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
-index 2d138ce7..735e1885 100644
+index 1bb4575..13f556d 100644
 --- a/src/game/options_video_screens.cpp
 +++ b/src/game/options_video_screens.cpp
-@@ -1345,7 +1345,13 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
+@@ -1342,7 +1342,13 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
  
              const int value = option->read(m.pending);
              const std::uint32_t textColor = enabled ? kWhite : 0xFFA0A0A0u;
