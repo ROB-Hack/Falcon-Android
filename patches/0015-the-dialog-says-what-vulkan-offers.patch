@@ -110,14 +110,15 @@
  void openUrl(const std::string& url);
 --- a/src/platform/window.cpp
 +++ b/src/platform/window.cpp
-@@ -234,7 +234,11 @@
+@@ -234,7 +234,12 @@
          }
          if (handle_ == nullptr) {
              glfwTerminate();
 -            throw std::runtime_error("no renderer could be started: " + openGlFailure + "." + tried);
 +            std::string message = "no renderer could be started: " + openGlFailure + "." + tried;
-+#ifdef __ANDROID__
-+            message += "\n\n" + android::graphicsDiagnostics();  // (the phone has no log a player can read: the dialog is the report)
++#if defined(__ANDROID__) && defined(FALCON_ZINK)
++            // (the phone has no log a player can read: the dialog is the report, and only the Zink build has one to give)
++            message += "\n\n" + android::graphicsDiagnostics();
 +#endif
 +            throw std::runtime_error(message);
          }
