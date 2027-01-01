@@ -119,9 +119,9 @@ jobs:
           # GLESDynamicVersion lets the software GL report the ES version it actually supports: the point of the
           # newer image is to find one that offers ES 3.2, which the game needs.
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -partition-size 2048 \
-            -feature GLESDynamicVersion -gpu swiftshader_indirect -memory 2048 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
+            -feature GLESDynamicVersion -gpu swiftshader_indirect -memory 2048 -cores 4 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
-          timeout 420 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \
+          timeout 900 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \
             || { tail -40 emulator/emulator.log; echo "the emulator did not start"; exit 1; }
           "$adb" install Falcon-*.apk
           "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
