@@ -962,7 +962,12 @@ public final class OfflineActivity extends Activity {
         final String steps = stepTail(12);
         stepLog("0 launcher: the game came back after " + ran + " ms");
         copyStepFileToGameFolder();
-        if (steps.contains("9 egl: the first frame")) return;
+        if (steps.contains("9 egl: the first frame") || steps.contains("the game is running")) {
+            // (the launch got through: the step file is not evidence of anything, so it does not stay behind)
+            deleteQuietly(stepFile());
+            deleteQuietly(new File(gameDir(), "startup-steps.log"));
+            return;
+        }
         view.showError("Settings", "The game stopped before it could draw.",
                 "Where it stopped", steps.isEmpty() ? "Nothing was written: the app's own library did not load. " + packaging() : steps,
                 "Try again", "Close");
@@ -1416,7 +1421,7 @@ public final class OfflineActivity extends Activity {
     // ---------------------------------------------------------------- the start-up step file
 
     /** Where the app writes what it is doing: the app's own files folder, which is the game process's $HOME too. */
-    private File stepFile() { return new File(getFilesDir(), "zink-startup.log"); }
+    private File stepFile() { return new File(getFilesDir(), "startup-steps.log"); }
 
     /** One line, written to the disk before the next step: if the process dies, the last line is where it stopped. */
     private void stepLog(String line) {
@@ -1428,6 +1433,15 @@ public final class OfflineActivity extends Activity {
             stream.close();
         } catch (Exception ignored) {
             // (a step file that cannot be written must not stop the app)
+        }
+    }
+
+    /** Removes a file and says nothing about it: these are diagnostics, not state. */
+    private void deleteQuietly(File file) {
+        try {
+            if (file != null && file.isFile()) file.delete();
+        } catch (Exception ignored) {
+            // (nothing to do: a file that will not go is not worth a dialog)
         }
     }
 
@@ -1461,7 +1475,7 @@ public final class OfflineActivity extends Activity {
         if (!folder.isDirectory() && !folder.mkdirs()) return;
         try {
             final FileInputStream in = new FileInputStream(from);
-            final FileOutputStream out = new FileOutputStream(new File(folder, "zink-startup.log"));
+            final FileOutputStream out = new FileOutputStream(new File(folder, "startup-steps.log"));
             final byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
@@ -1672,9 +1686,9 @@ public final class OfflineActivity extends Activity {
 
     private void startGame(File data) {
         // The step file is what a silent death leaves behind: start it fresh, with the packaging answers first.
+        deleteQuietly(new File(gameDir(), "zink-startup.log"));  // (an earlier build's file, named after a renderer this one does not have)
         stepLog("0 launcher: start, package " + getPackageName());
         stepLog("0 launcher: " + packaging());
-        copyStepFileToGameFolder();
         SharedPreferences prefs = getSharedPreferences("falcon", MODE_PRIVATE);
         String uuid = prefs.getString("uuid", "");
         if (uuid.isEmpty()) {
