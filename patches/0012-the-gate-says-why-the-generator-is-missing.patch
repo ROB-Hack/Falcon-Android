@@ -1,8 +1,8 @@
 diff --git a/src/game/game_session.cpp b/src/game/game_session.cpp
-index 6c07f95..288fc61 100644
+index 6c07f95..6523805 100644
 --- a/src/game/game_session.cpp
 +++ b/src/game/game_session.cpp
-@@ -197,20 +197,36 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
+@@ -197,20 +197,34 @@ std::shared_ptr<const ItemRegistry> loadItems(const ScreenServices& services, co
  
  // The game-exact world generator for this world's type (normal, amplified), or null for Superflat and when the game's
  // data cannot be read (the simple built-in terrain is used then).
@@ -13,8 +13,6 @@ index 6c07f95..288fc61 100644
 +    return text;
 +}
 +}  // namespace
-+
-+const std::string& lastWorldGeneratorError() { return generatorErrorText(); }
 +
  std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::filesystem::path& dataDir, const BlockRegistry& registry, const LevelInfo& info) {
 +    generatorErrorText().clear();
@@ -40,6 +38,18 @@ index 6c07f95..288fc61 100644
          return nullptr;
      }
      // After the terrain and its surface: the game's caves and canyons, and the ores (see worldgen/underground.hpp).
+@@ -222,6 +236,11 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
+ 
+ }  // namespace
+ 
++namespace session {
++// The reason the game-exact generator could not be made, for the debug screen (declared in game_session_internal.hpp).
++const std::string& lastWorldGeneratorError() { return generatorErrorText(); }
++}  // namespace session
++
+ // The game's data for this world: its own, with the data packs the world has on laid over it (no pack: the game's folder
+ // itself, nothing built). Every loader of this session reads through this one root, so the world generation, the loot tables,
+ // the tags, the advancements and the rest all see the packs.
 diff --git a/src/game/game_session_internal.hpp b/src/game/game_session_internal.hpp
 index 92e0fe4..062e9b4 100644
 --- a/src/game/game_session_internal.hpp
