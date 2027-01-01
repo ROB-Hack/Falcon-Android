@@ -944,7 +944,11 @@ public final class OfflineActivity extends Activity {
     private void openRequestedPage(Intent intent, int delayMillis) {
         if (intent == null || !"render".equals(intent.getStringExtra("page"))) return;
         view.postDelayed(new Runnable() {
-            @Override public void run() { view.openRenderPage(); }
+            @Override public void run() {
+                // (read the mode first: setPage does nothing when the page is already open, and the file may have changed)
+                refreshRenderMode();
+                view.openRenderPage();
+            }
         }, delayMillis);
     }
 
