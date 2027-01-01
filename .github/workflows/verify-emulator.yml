@@ -128,6 +128,43 @@ jobs:
           "$adb" logcat -d > emulator/logcat.txt
           grep -E "FATAL|AndroidRuntime|chromium.*(Error|Uncaught)|falcon" emulator/logcat.txt | tail -40 || true
           "$adb" shell pidof xyz.literaluu.falcon || { echo "the app is not running"; exit 1; }
+
+      # A smoke test of the native side: a folder that satisfies the title screen's file check, so Play runs the
+      # real client (EGL context, asset loading, renderer) and the log says how far it gets. The files are dummies:
+      # the point is that the game library starts on Android, not that the picture is right.
+      - name: Smoke test with placeholder assets
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          base=/sdcard/falcon-test/assets/minecraft
+          "$adb" shell mkdir -p $base/textures/gui/title/background $base/textures/gui/sprites/widget $base/textures/font $base/font $base/lang $base/texts
+          png=$(printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' )
+          for f in textures/gui/title/minecraft.png textures/gui/title/edition.png textures/gui/title/background/panorama_0.png textures/gui/sprites/widget/button.png textures/font/ascii.png; do
+            echo "$png" | "$adb" shell "base64 -d > $base/$f"
+          done
+          "$adb" shell "echo '{}' > $base/font/default.json"
+          "$adb" shell "echo '{}' > $base/lang/en_us.json"
+          "$adb" shell "echo 'Falcon' > $base/texts/splashes.txt"
+          "$adb" shell am force-stop xyz.literaluu.falcon
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/falcon-test/assets
+          sleep 6
+          "$adb" exec-out screencap -p > emulator/ready.png
+          "$adb" shell uiautomator dump /sdcard/ui2.xml > /dev/null 2>&1 || true
+          "$adb" shell cat /sdcard/ui2.xml > emulator/ui-ready.xml 2>/dev/null || true
+          coords=$(sed 's/></>\n</g' emulator/ui-ready.xml | grep -i 'text="PLAY"' | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1)
+          echo "PLAY bounds: $coords"
+          xs=$(echo "$coords" | sed -n 's/bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/p')
+          set -- $xs
+          if [ $# -eq 4 ]; then
+            "$adb" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+            echo "tapped Play at $(( ($1 + $3) / 2 )),$(( ($2 + $4) / 2 ))"
+          else
+            echo "no PLAY button found to tap"
+          fi
+          sleep 30
+          "$adb" exec-out screencap -p > emulator/game.png
+          "$adb" logcat -d -s falcon:* AndroidRuntime:E libc:F > emulator/game-log.txt || true
+          tail -60 emulator/game-log.txt
+          "$adb" shell pidof xyz.literaluu.falcon || echo "the app left (the game process ended)"
           "$adb" shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
           "$adb" shell cat /sdcard/ui.xml > emulator/ui.xml 2>/dev/null || true
 

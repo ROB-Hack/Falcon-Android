@@ -111,6 +111,13 @@ public final class OfflineActivity extends Activity {
 
         setContentView(column);
 
+        // For a scripted run (an emulator check): --es assets <folder> skips the folder browser.
+        String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
+        if (fromIntent != null && !fromIntent.isEmpty() && check(new File(fromIntent)) == null) {
+            accept(new File(fromIntent));
+            return;
+        }
+
         SharedPreferences prefs = getSharedPreferences("falcon", MODE_PRIVATE);
         String savedPath = prefs.getString("assets", "");
         if (!savedPath.isEmpty()) {
