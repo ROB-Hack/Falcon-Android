@@ -165,6 +165,11 @@ final class LauncherView extends View {
     // ---- what the activity tells it ------------------------------------------------------------
 
     void showWorking(String state, String headline, String progressLabel, String progressDetail, float fraction) {
+        if (settingsOpen) {  // (a download that starts while Settings is open takes the page back with its own words)
+            settingsOpen = false;
+            page = PAGE_PLAY;
+            note = savedNote;
+        }
         enter(WORKING, state, headline);
         this.progressLabel = progressLabel;
         this.progressDetail = progressDetail;
