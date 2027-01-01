@@ -1,0 +1,41 @@
+# Compiles the launcher's Java against the Android SDK on every push. The full APK build spends twenty minutes in C++
+# before it ever reaches javac, so a one-word Java slip costs a whole cycle; this fails in about a minute instead.
+name: Java check
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPOSITORY: itarqos5/Falcon
+  UPSTREAM_COMMIT: e9303b45d1e81d009797245c45040ea67eac2370
+
+jobs:
+  javac:
+    name: The launcher's Java compiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: overlay-src
+      - name: Falcon (upstream, at the pinned commit)
+        run: |
+          git clone --filter=blob:none "https://github.com/$UPSTREAM_REPOSITORY" upstream
+          cd upstream && git checkout "$UPSTREAM_COMMIT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Compile the app's Java against the platform
+        run: |
+          cp overlay-src/overlay/android/java/xyz/literaluu/falcon/*.java upstream/android/java/xyz/literaluu/falcon/
+          android_jar=$(ls "$ANDROID_HOME"/platforms/*/android.jar | tail -1)
+          echo "compiling against $android_jar"
+          mkdir -p /tmp/java-out
+          find upstream/android/java -name '*.java' > /tmp/sources.txt
+          wc -l < /tmp/sources.txt
+          javac -Xlint:-options -source 17 -target 17 -classpath "$android_jar" -d /tmp/java-out @/tmp/sources.txt
