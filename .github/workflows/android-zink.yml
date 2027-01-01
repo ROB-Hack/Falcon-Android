@@ -217,15 +217,18 @@ jobs:
           grep -iE 'zink|mesa|vulkan|no renderer|EGL|GL version|shader' emulator/logcat.txt | tail -80 | tee emulator/renderer-lines.txt || true
 
           # The step file: what the app wrote before each step of its start-up. When the process dies without a dialog this
-          # is the only evidence, so it is pulled even when the run above looked fine.
-          "$adb" root > /dev/null 2>&1 || true
-          sleep 3
-          for where in /data/data/xyz.literaluu.falcon.zink/files/zink-startup.log \
-                       /sdcard/Android/media/xyz.literaluu.falcon.zink/game/zink-startup.log; do
-            "$adb" shell cat "$where" > emulator/zink-startup.log 2>/dev/null && [ -s emulator/zink-startup.log ] && break
-          done
+          # is the only evidence, so it is pulled even when the run above looked fine. The app's own folder is private, so the
+          # launcher is started again: it copies the file into the shared game folder on its next start.
+          "$adb" shell am start -W -n xyz.literaluu.falcon.zink/.OfflineActivity > /dev/null
+          sleep 10
+          "$adb" pull /sdcard/Android/media/xyz.literaluu.falcon.zink/game/zink-startup.log emulator/zink-startup.log 2>/dev/null || true
+          if [ ! -s emulator/zink-startup.log ]; then
+            "$adb" root > /dev/null 2>&1 || true
+            sleep 3
+            "$adb" shell cat /data/data/xyz.literaluu.falcon.zink/files/zink-startup.log > emulator/zink-startup.log 2>/dev/null || true
+          fi
           echo "--- the start-up steps ---"; cat emulator/zink-startup.log 2>/dev/null || echo "(no step file was written)"
-          "$adb" shell ls -l /data/data/xyz.literaluu.falcon.zink/lib/ 2>/dev/null | tee emulator/native-libs.txt || true
+          "$adb" exec-out screencap -p > emulator/zink-4-after-restart.png
 
       - uses: actions/upload-artifact@v4
         if: always()

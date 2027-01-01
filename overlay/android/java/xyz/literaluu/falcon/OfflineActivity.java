@@ -133,6 +133,11 @@ public final class OfflineActivity extends Activity {
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty()) {
             useFolder(new File(fromIntent));
+            if (autoplay) {  // (a scripted run: go into the game by itself, since a drawn screen has no button to press)
+                view.postDelayed(new Runnable() {
+                    @Override public void run() { play(); }
+                }, 1500);
+            }
             return;
         }
 
