@@ -1211,7 +1211,15 @@ public final class OfflineActivity extends Activity {
         final long free = freeBytes();
         final String files = check(assetsDir()) == null ? "downloaded · " + GAME_VERSION : "not downloaded yet";
         final String sounds = soundsReady(false) ? (soundsReady(true) ? "music and discs included" : "downloaded, music and discs can be added") : "not downloaded yet";
+        String build = "v1.5.2";
+        try {
+            final android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            build = info.versionName + " (" + info.versionCode + ")";
+        } catch (Exception ignored) {
+            // (an unreadable version is not worth a dialog: the label above is enough)
+        }
         final String[] rows = {
+                "Build", build,
                 "Game files", files,
                 "Sound effects", sounds,
                 "World data", worldDataReady() ? "ready" : "unpacks on Play",

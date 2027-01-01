@@ -1,0 +1,17 @@
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -1345,7 +1345,13 @@
+ 
+             const int value = option->read(m.pending);
+             const std::uint32_t textColor = enabled ? kWhite : 0xFFA0A0A0u;
+-            const bool controlHot = over && mouseX >= controlX;
++            const bool controlHot = over && (mouseX >= controlX
++#ifdef __ANDROID__
++                                             // A finger taps the row, not a sixteen-pixel arrow: on a phone a tap anywhere on a
++                                             // cycle or a switch works the control, which is what a player expects of a list.
++                                             || option->kind == Kind::Cycle || option->kind == Kind::Switch
++#endif
++            );
+             switch (option->kind) {
+                 case Kind::Switch: {
+                     const int center = controlX + controlWidth / 2, half = 12;
