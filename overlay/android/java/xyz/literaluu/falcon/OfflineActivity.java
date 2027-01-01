@@ -105,7 +105,7 @@ public final class OfflineActivity extends Activity {
         }
 
         // Already downloaded on an earlier run?
-        File downloaded = new File(getFilesDir(), "game/assets");
+        File downloaded = assetsDir();
         if (check(downloaded) == null) {
             source = soundsReady(false) ? "downloaded " + GAME_VERSION + ", sound effects" : "downloaded " + GAME_VERSION;
             accept(downloaded);
@@ -133,7 +133,7 @@ public final class OfflineActivity extends Activity {
      * read and never appear. So this is checked before a world is opened, and repaired if it is short.
      */
     private boolean worldDataReady() {
-        final File data = new File(getFilesDir(), "data");
+        final File data = dataDir();
         if (!new File(data, "registries.json").isFile()) return false;
         final File nested = new File(data, "data/minecraft/worldgen/world_preset");
         final String[] presets = nested.list();
@@ -146,9 +146,95 @@ public final class OfflineActivity extends Activity {
     /** What a first run writes: the client file, its unpacked assets, the data tables and the sound effects, with room to spare. */
     private static final long NEEDED_BYTES = 165L * 1024 * 1024;
 
+    /**
+     * The game's folder on the phone: Android/media/<package>, which the player can open in a file manager, drop a
+     * shaderpacks folder into, or replace wholesale - instead of the app's private storage, which nothing can reach.
+     * Falls back to the private folder when the shared one cannot be made (no "all files access" yet).
+     */
+    private File storageRoot() {
+        final File media = new File(Environment.getExternalStorageDirectory(), "Android/media/" + getPackageName());
+        if (media.isDirectory() || media.mkdirs()) return media;
+        return getFilesDir();
+    }
+
+    /** The game's own folder (options, saves, shaderpacks, resourcepacks): always the shared one when it can be had. */
+    private File gameDir() {
+        final File folder = new File(storageRoot(), "game");
+        if (!folder.isDirectory()) folder.mkdirs();
+        // An install from before this change keeps its options and saves in the private folder: bring the small things over
+        // once, so the player keeps his settings and worlds (the 133 MB of game files stay where they are, not copied).
+        final File oldOptions = new File(getFilesDir(), "game/falcon_options.txt");
+        final File newOptions = new File(folder, "falcon_options.txt");
+        if (oldOptions.isFile() && !newOptions.isFile()) {
+            try {
+                copyFile(oldOptions, newOptions);
+            } catch (Exception ignored) {
+                // (the game then starts on its defaults: not worth failing a launch over)
+            }
+        }
+        final File oldSaves = new File(getFilesDir(), "game/saves");
+        final File newSaves = new File(folder, "saves");
+        if (oldSaves.isDirectory() && !newSaves.isDirectory()) copyTree(oldSaves, newSaves);
+        return folder;
+    }
+
+    /** The 133 MB of unpacked game files: the shared folder if it holds them, else the private one from an older install. */
+    private File assetsDir() {
+        final File shared = new File(storageRoot(), "game/assets");
+        if (check(shared) == null) return shared;
+        final File internal = new File(getFilesDir(), "game/assets");
+        if (check(internal) == null) return internal;  // (already downloaded there: reuse it rather than fetch it again)
+        return shared;
+    }
+
+    /** Where the jar, the markers and the tables sit: beside the assets. */
+    private File assetsParent() { return assetsDir().getParentFile(); }
+
+    /** Falcon's own world data (registries and presets). */
+    private File dataDir() {
+        final File shared = new File(storageRoot(), "data");
+        if (new File(shared, "registries.json").isFile()) return shared;
+        final File internal = new File(getFilesDir(), "data");
+        if (new File(internal, "registries.json").isFile()) return internal;
+        return shared;
+    }
+
+    private static void copyFile(File from, File to) throws IOException {
+        final File folder = to.getParentFile();
+        if (folder != null && !folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not make " + folder);
+        InputStream in = new java.io.FileInputStream(from);
+        OutputStream out = new FileOutputStream(to);
+        try {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+        } finally {
+            in.close();
+            out.close();
+        }
+    }
+
+    private static void copyTree(File from, File to) {
+        final File[] children = from.listFiles();
+        if (children == null) return;
+        if (!to.isDirectory() && !to.mkdirs()) return;
+        for (File child : children) {
+            final File target = new File(to, child.getName());
+            if (child.isDirectory()) {
+                copyTree(child, target);
+            } else {
+                try {
+                    copyFile(child, target);
+                } catch (Exception ignored) {
+                    // (a file that cannot be brought over is left behind; the game makes it again if it needs it)
+                }
+            }
+        }
+    }
+
     private long freeBytes() {
         try {
-            return new android.os.StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes();
+            return new android.os.StatFs(storageRoot().getAbsolutePath()).getAvailableBytes();
         } catch (Exception e) {
             return -1;  // (no answer: the download is tried, and a full disk is still caught below)
         }
@@ -200,10 +286,10 @@ public final class OfflineActivity extends Activity {
 
     /** The game's own options file (key:value lines), wherever this build's game keeps it. */
     private File optionsFile() {
-        final File game = new File(getFilesDir(), "game");
+        final File game = gameDir();
         final File direct = new File(game, "falcon_options.txt");
         if (direct.isFile()) return direct;
-        final File[] children = getFilesDir().listFiles();
+        final File[] children = storageRoot().listFiles();
         if (children != null) {
             for (File child : children) {
                 final File candidate = new File(child, "falcon_options.txt");
@@ -312,7 +398,7 @@ public final class OfflineActivity extends Activity {
             @Override public void run() {
                 String failure = null;
                 try {
-                    File game = new File(getFilesDir(), "game");
+                    File game = assetsParent();
                     if (!game.isDirectory() && !game.mkdirs()) throw new IOException("could not make the folder " + game.getAbsolutePath());
                     File jar = new File(game, "client-" + GAME_VERSION + ".jar");
                     JSONObject version = fetchVersionJson();
@@ -337,7 +423,7 @@ public final class OfflineActivity extends Activity {
                         source = "downloaded " + GAME_VERSION;
                     }
 
-                    File data = new File(getFilesDir(), "data");
+                    File data = dataDir();
                     if (!worldDataReady()) {
                         status("Downloading Falcon's data tables (about 2.4 MB)…");
                         File zip = new File(game, "tables.zip");
@@ -361,7 +447,7 @@ public final class OfflineActivity extends Activity {
                         busy = false;
                         view.setBusy(false);
                         if (problem == null) {
-                            accept(new File(getFilesDir(), "game/assets"));
+                            accept(assetsDir());
                         } else if (problem.equals("ENOSPC")) {
                             showNoSpace();
                         } else {
@@ -491,11 +577,11 @@ public final class OfflineActivity extends Activity {
     // ---------------------------------------------------------------- sounds
 
     private File assetsDirNow() {
-        return assets != null ? assets : new File(getFilesDir(), "game/assets");
+        return assets != null ? assets : assetsDir();
     }
 
     private boolean soundsReady(boolean withMusic) {
-        return new File(getFilesDir(), "game/sounds-" + (withMusic ? "all" : "sfx") + ".ok").isFile();
+        return new File(assetsParent(), "sounds-" + (withMusic ? "all" : "sfx") + ".ok").isFile();
     }
 
     private void downloadMusic() {
@@ -541,8 +627,8 @@ public final class OfflineActivity extends Activity {
         JSONObject index = version.getJSONObject("assetIndex");
         String indexUrl = index.getString("url");
         String indexSha1 = index.getString("sha1");
-        File marker = new File(getFilesDir(), "game/sounds-" + (withMusic ? "all" : "sfx") + ".ok");
-        File indexFile = new File(getFilesDir(), "game/assets-index-" + indexSha1 + ".json");
+        File marker = new File(assetsParent(), "sounds-" + (withMusic ? "all" : "sfx") + ".ok");
+        File indexFile = new File(assetsParent(), "assets-index-" + indexSha1 + ".json");
         if (!indexFile.isFile()) {
             status("Fetching the game's asset index…");
             downloadFile(indexUrl, indexFile, indexSha1, index.getLong("size"));
@@ -736,9 +822,7 @@ public final class OfflineActivity extends Activity {
     }
 
     private File defaultFolder() {
-        File external = Environment.getExternalStorageDirectory();
-        if (external != null && external.isDirectory()) return external;
-        return getFilesDir();
+        return storageRoot();  // (the browser opens where the game's own folder is)
     }
 
     /** A plain folder browser: the native side needs a real path, which a document-tree URI is not. */
@@ -843,7 +927,7 @@ public final class OfflineActivity extends Activity {
         }
         text.append("Nothing usable in ").append(picked.getAbsolutePath()).append(".\n");
         text.append("Looked for: versions/*/*.jar, assets/objects + assets/indexes, assets/minecraft.\n");
-        File out = new File(getFilesDir(), "game/assets");
+        File out = assetsDir();
         if (out.isDirectory() && out.list() != null && out.list().length > 0) {
             String missing = check(out);
             text.append("After unpacking, ").append(out.getAbsolutePath()).append(" is missing: ").append(missing);
@@ -873,7 +957,7 @@ public final class OfflineActivity extends Activity {
             at = at.getParentFile();
         }
 
-        File out = new File(getFilesDir(), "game/assets");
+        File out = assetsDir();
         out.mkdirs();
 
         // 1. A version jar anywhere in those roots: the client jar carries assets/ (textures, language, fonts).
@@ -890,7 +974,7 @@ public final class OfflineActivity extends Activity {
             }
         }
         if (exact != null) {
-            File marker = new File(getFilesDir(), "game/assets-" + exact.getName() + "-" + exact.length() + ".ok");
+            File marker = new File(assetsParent(), "assets-" + exact.getName() + "-" + exact.length() + ".ok");
             if (!marker.isFile() || check(out) != null) {
                 status("Unpacking the game's assets from " + exact.getParentFile().getName() + "/" + exact.getName() + " …");
                 final int written = extractAssets(exact, out);
@@ -1057,7 +1141,7 @@ public final class OfflineActivity extends Activity {
 
     private void play() {
         if (assets == null || busy) return;
-        final File data = new File(getFilesDir(), "data");
+        final File data = dataDir();
         if (worldDataReady()) {
             startGame(data);
             return;
@@ -1069,7 +1153,7 @@ public final class OfflineActivity extends Activity {
             @Override public void run() {
                 String error = null;
                 try {
-                    File zip = new File(getFilesDir(), "game/tables.zip");
+                    File zip = new File(assetsParent(), "tables.zip");
                     zip.getParentFile().mkdirs();
                     downloadFile(TABLES_URL, zip, null, -1);
                     unzip(zip, data);
@@ -1104,6 +1188,7 @@ public final class OfflineActivity extends Activity {
         String[] arguments = {
             "--assets", assets.getAbsolutePath(),
             "--data", data.getAbsolutePath(),
+            "--game-dir", gameDir().getAbsolutePath(),
             "--username", "Player",
             "--uuid", uuid,
         };
