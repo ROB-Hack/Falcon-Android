@@ -717,7 +717,7 @@ final class LauncherView extends View {
         text(canvas, "Rendering mode", contentX, dp(34), Math.max(17f, dpToWidth(0.024f)), kText, sans, -0.01f);
         text(canvas, "Uses the phone's own GPU driver. Applies on the next launch.", contentX, dp(54), 10.5f, kMuted, mono, 0.02f);
         final String gpu = gpuText.isEmpty() ? "GPU: reading the driver..." : gpuText;
-        text(canvas, ellipsis(gpu, 9.5f, contentW), contentX, dp(70), 9.5f, kMuted, mono, 0.01f);
+        text(canvas, ellipsis(gpu, 9.5f, contentW - dp(4), mono), contentX, dp(70), 9.5f, kMuted, mono, 0.01f);
         final String[] titles = {"OpenGL ES", "Vulkan / experimental", "Vulkan / Zink test"};
         for (int i = 0; i < renderCards.size() && i < titles.length; ++i) {
             final RectF rect = renderCards.get(i);
@@ -899,9 +899,14 @@ final class LauncherView extends View {
     }
 
     private String ellipsis(String value, float size, float maxWidth) {
-        if (measure(value, size, sans, 0f) <= maxWidth) return value;
+        return ellipsis(value, size, maxWidth, sans);
+    }
+
+    /** The same, in the face the text is actually drawn in: a monospaced line measures wider than the sans one. */
+    private String ellipsis(String value, float size, float maxWidth, Typeface face) {
+        if (measure(value, size, face, 0f) <= maxWidth) return value;
         String cut = value;
-        while (cut.length() > 4 && measure(cut + "…", size, sans, 0f) > maxWidth) cut = cut.substring(0, cut.length() - 1);
+        while (cut.length() > 4 && measure(cut + "…", size, face, 0f) > maxWidth) cut = cut.substring(0, cut.length() - 1);
         return cut + "…";
     }
 
