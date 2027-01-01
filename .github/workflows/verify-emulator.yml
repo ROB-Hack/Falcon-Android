@@ -100,9 +100,8 @@ jobs:
           version=$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' upstream/CMakeLists.txt | head -1)
           bash upstream/android/build_apk.sh build ui-dist/index.html "Falcon-$version-$ANDROID_ABI.apk" "$version" "$GITHUB_RUN_NUMBER"
 
-      - name: Start it on an emulator and run every first-run path
+      - name: Start it on an emulator and photograph every state of the launcher screen
         run: |
-          # The emulator wants about 7.4 GB free for its userdata partition; a runner image carries things this job does not use.
           df -h /home/runner/work/_temp | tail -1
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk/system-images || true
           df -h /home/runner/work/_temp | tail -1
@@ -119,53 +118,51 @@ jobs:
           adb="$ANDROID_HOME/platform-tools/adb"
           timeout 900 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \
             || { tail -40 emulator/emulator.log; echo "the emulator did not start"; exit 1; }
+          # His phone's shape: 2340x1080, landscape.
+          "$adb" shell wm size 2340x1080
+          "$adb" shell wm density 440
           "$adb" install Falcon-*.apk
           "$adb" shell settings put secure immersive_mode_confirmations confirmed
           "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
 
-          dump() {  # the screen's accessibility tree, on the runner as /tmp/u.xml
-            "$adb" shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 || true
-            "$adb" shell cat /sdcard/u.xml > /tmp/u.xml 2>/dev/null || true
-          }
-          tap() {  # tap the button whose text is $1
+          dump() { "$adb" shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 || true; "$adb" shell cat /sdcard/u.xml > /tmp/u.xml 2>/dev/null || true; }
+          tap() {
             dump
             bounds=$(sed 's/></>\n</g' /tmp/u.xml | grep -i "text=\"$1\"" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1)
             xs=$(echo "$bounds" | sed -n 's/bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/p')
             set -- $xs
             if [ $# -eq 4 ]; then
-              "$adb" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
-              echo "tapped \"$1\" at $(( ($1 + $3) / 2 )),$(( ($2 + $4) / 2 ))"
-              return 0
+              "$adb" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); echo "tapped \"$1\""
+            else
+              echo "no text \"$1\" (a drawn screen has no accessibility nodes; tapping by position instead)"
+              return 1
             fi
-            echo "no button \"$1\" on screen"; return 1
-          }
-          wait_for() {  # wait_for "<text>" <seconds>: 0 when the screen shows it
-            for i in $(seq 1 $(( $2 / 5 ))); do
-              sleep 5
-              if grep -qi "$1" /tmp/u.xml 2>/dev/null; then echo "screen shows \"$1\" after $((i*5))s"; return 0; fi
-              dump
-              if grep -qi "$1" /tmp/u.xml 2>/dev/null; then echo "screen shows \"$1\" after $((i*5))s"; return 0; fi
-            done
-            echo "the screen never showed \"$1\""; return 1
           }
 
-          # --- 1. the first run: download from Mojang ---------------------------------------------------
+          # 1. first run: nothing downloaded yet
           "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity
           sleep 8
-          dump; cp /tmp/u.xml emulator/ui-first-run.xml || true
-          "$adb" exec-out screencap -p > emulator/first-run.png
-          tap "Download the game files" || true
-          wait_for "Ready. Play starts the game offline" 420 || true
-          "$adb" exec-out screencap -p > emulator/after-download.png
-          dump; cp /tmp/u.xml emulator/ui-after-download.xml || true
-          "$adb" logcat -d > emulator/logcat.txt || true
-          "$adb" shell "du -sh /data/data/xyz.literaluu.falcon/files 2>/dev/null; ls /data/data/xyz.literaluu.falcon/files/game 2>/dev/null" | tee emulator/storage-download.txt
-          tap "Play" || true
-          sleep 40
-          "$adb" exec-out screencap -p > emulator/game-download.png
-          "$adb" logcat -d -s falcon:* AndroidRuntime:E libc:F > emulator/game-log-download.txt || true
+          "$adb" exec-out screencap -p > emulator/state-1-first-run.png
 
-          # --- 2. a launcher's folder: versions/<v>/<v>.jar --------------------------------------------
+          # 2. downloading: the red button is the download
+          "$adb" root > /dev/null 2>&1 || true
+          sleep 3
+          "$adb" shell input tap 1150 640
+          sleep 30
+          "$adb" exec-out screencap -p > emulator/state-2-downloading.png
+          for i in $(seq 1 45); do
+            sleep 10
+            if "$adb" shell ls /data/data/xyz.literaluu.falcon/files/game/sounds-sfx.ok > /dev/null 2>&1; then
+              echo "the first run finished after about $((30 + i * 10))s"; break
+            fi
+            echo "still downloading: $((30 + i * 10))s"
+          done
+          sleep 5
+          "$adb" exec-out screencap -p > emulator/state-3-ready.png
+          "$adb" shell "du -sh /data/data/xyz.literaluu.falcon/files 2>/dev/null; ls /data/data/xyz.literaluu.falcon/files/game 2>/dev/null" | tee emulator/storage.txt
+          "$adb" logcat -d > emulator/logcat.txt || true
+
+          # 3. the error state: a folder holding another version
           jar_url=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | python3 -c "
           import json,sys,urllib.request
           m=json.load(sys.stdin)
@@ -175,68 +172,13 @@ jobs:
           curl -sL "$jar_url" -o /tmp/nux/versions/26.4/26.4.jar
           "$adb" shell pm clear xyz.literaluu.falcon > /dev/null
           "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
-          "$adb" shell mkdir -p /sdcard/nuxlauncher/versions/26.4
-          "$adb" push /tmp/nux/versions/26.4/26.4.jar /sdcard/nuxlauncher/versions/26.4/26.4.jar
-          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/nuxlauncher
-          sleep 5
-          dump
-          wait_for "Ready. Play starts the game offline" 240 || true
-          "$adb" exec-out screencap -p > emulator/folder-jar.png
-          dump; cp /tmp/u.xml emulator/ui-folder-jar.xml || true
-
-          # --- 2b. the same jar under an older version's name: the app must refuse it and say why ------
-          "$adb" shell pm clear xyz.literaluu.falcon > /dev/null
-          "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
           "$adb" shell mkdir -p /sdcard/nuxold/versions/26.3
           "$adb" push /tmp/nux/versions/26.4/26.4.jar /sdcard/nuxold/versions/26.3/26.3.jar
           "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/nuxold
-          sleep 12
+          sleep 15
+          "$adb" exec-out screencap -p > emulator/state-4-old-version.png
           dump; cp /tmp/u.xml emulator/ui-old-version.xml || true
-          "$adb" exec-out screencap -p > emulator/old-version.png
-          grep -qi 'expects 26.4' /tmp/u.xml && echo "the app refused the older version and said why" || echo "NO version message on screen"
-
-          # --- 3. a launcher's asset store: assets/objects + assets/indexes ----------------------------
-          rm -rf /tmp/nuxstore && mkdir -p /tmp/nuxstore/objects /tmp/nuxstore/indexes
-          unzip -q -j /tmp/nux/versions/26.4/26.4.jar \
-            'assets/minecraft/textures/gui/title/minecraft.png' 'assets/minecraft/textures/gui/title/edition.png' \
-            'assets/minecraft/textures/gui/title/background/panorama_0.png' \
-            'assets/minecraft/textures/gui/sprites/widget/button.png' 'assets/minecraft/textures/font/ascii.png' \
-            'assets/minecraft/font/default.json' 'assets/minecraft/lang/en_us.json' \
-            'assets/minecraft/texts/splashes.txt' -d /tmp/req
-          python3 - <<'PY2'
-          import hashlib, json, os, shutil
-          names = {
-              "minecraft.png": "minecraft/textures/gui/title/minecraft.png",
-              "edition.png": "minecraft/textures/gui/title/edition.png",
-              "panorama_0.png": "minecraft/textures/gui/title/background/panorama_0.png",
-              "button.png": "minecraft/textures/gui/sprites/widget/button.png",
-              "ascii.png": "minecraft/textures/font/ascii.png",
-              "default.json": "minecraft/font/default.json",
-              "en_us.json": "minecraft/lang/en_us.json",
-              "splashes.txt": "minecraft/texts/splashes.txt",
-          }
-          objects = {}
-          for filename, name in names.items():
-              data = open("/tmp/req/" + filename, "rb").read()
-              h = hashlib.sha1(data).hexdigest()
-              os.makedirs("/tmp/nuxstore/objects/" + h[:2], exist_ok=True)
-              open("/tmp/nuxstore/objects/%s/%s" % (h[:2], h), "wb").write(data)
-              objects[name] = {"hash": h, "size": len(data)}
-          json.dump({"objects": objects}, open("/tmp/nuxstore/indexes/26.4.json", "w"))
-          print("store objects:", len(objects))
-          PY2
-          "$adb" shell pm clear xyz.literaluu.falcon > /dev/null
-          "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
-          "$adb" shell rm -rf /sdcard/nuxstore
-          "$adb" push /tmp/nuxstore /sdcard/nuxstore > /dev/null
-          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/nuxstore
-          sleep 5
-          dump
-          wait_for "Ready. Play starts the game offline" 240 || true
-          "$adb" exec-out screencap -p > emulator/folder-store.png
-          dump; cp /tmp/u.xml emulator/ui-folder-store.xml || true
-          "$adb" logcat -d -s falcon:* AndroidRuntime:E libc:F > emulator/game-log-folder.txt || true
-          "$adb" shell pidof xyz.literaluu.falcon || echo "the app left (the game process ended)"
+          "$adb" shell pidof xyz.literaluu.falcon || echo "the app left"
 
       - uses: actions/upload-artifact@v4
         if: always()

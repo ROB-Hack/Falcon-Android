@@ -11,13 +11,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
-import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
 import org.json.JSONObject;
 
@@ -64,12 +57,12 @@ public final class OfflineActivity extends Activity {
             "https://github.com/itarqos5/Falcon/releases/download/v1.2.0/falcon-data-26.3.zip";
     private static final int ASK_STORAGE = 1;
 
-    private TextView pathView;
-    private TextView statusView;
-    private Button downloadButton;
-    private Button chooseButton;
-    private Button playButton;
-    private Button musicButton;
+    private LauncherView view;
+    private String stageState = "Working";
+    private String stageText = "";
+    private String progressLabel = "";
+    private String progressDetail = "";
+    private float fraction = -1f;
     private File assets;
     private volatile boolean busy;
     /** Where the assets came from, shown with "Ready" (the download, a jar, an asset index). */
@@ -80,65 +73,20 @@ public final class OfflineActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
-        column.setPadding(pad, pad, pad, pad);
-        column.setBackgroundColor(0xff0c0708);
-
-        TextView title = new TextView(this);
-        title.setText("Falcon — offline");
-        title.setTextColor(0xffffffff);
-        title.setTextSize(22);
-        column.addView(title);
-
-        pathView = new TextView(this);
-        pathView.setTextColor(0xffcccccc);
-        pathView.setTextSize(13);
-        pathView.setPadding(0, pad / 2, 0, pad / 2);
-        column.addView(pathView);
-
-        downloadButton = new Button(this);
-        downloadButton.setText("Download the game files");
-        downloadButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { download(); }
+        view = new LauncherView(this);
+        view.setActions(new LauncherView.Actions() {
+            @Override public void onPlay() { play(); }
+            @Override public void onPrimary() { download(); }
+            @Override public void onSecondary() { pickFolder(); }
+            @Override public void onMenu() { view.toggleMenu(); }
+            @Override public void onMenuItem(int index) {
+                view.toggleMenu();
+                if (index == 0) pickFolder();
+                else if (index == 1) download();
+                else if (index == 2) downloadMusic();
+            }
         });
-        column.addView(downloadButton);
-
-        chooseButton = new Button(this);
-        chooseButton.setText("Or choose a folder you already have");
-        chooseButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickFolder(); }
-        });
-        column.addView(chooseButton);
-
-        musicButton = new Button(this);
-        musicButton.setText("Add music and discs (about 295 MB)");
-        musicButton.setVisibility(View.GONE);
-        musicButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { downloadMusic(); }
-        });
-        column.addView(musicButton);
-
-        playButton = new Button(this);
-        playButton.setText("Play");
-        playButton.setEnabled(false);
-        playButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { play(); }
-        });
-        column.addView(playButton);
-
-        statusView = new TextView(this);
-        statusView.setTextColor(0xffe0c0c0);
-        statusView.setTextSize(12);
-        statusView.setPadding(0, pad / 2, 0, 0);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(statusView);
-        column.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        setContentView(column);
+        setContentView(view);
 
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
@@ -150,6 +98,7 @@ public final class OfflineActivity extends Activity {
         // Already downloaded on an earlier run?
         File downloaded = new File(getFilesDir(), "game/assets");
         if (check(downloaded) == null) {
+            source = soundsReady(false) ? "downloaded " + GAME_VERSION + ", sound effects" : "downloaded " + GAME_VERSION;
             accept(downloaded);
             return;
         }
@@ -159,22 +108,42 @@ public final class OfflineActivity extends Activity {
             accept(new File(savedPath));
             return;
         }
-        status("First run: press \"Download the game files\" and Falcon fetches the game from Mojang's own servers (about 43 MB). No account, no sign-in.");
+        view.showEmpty("First run", "No game files yet.",
+                "Falcon fetches the game from Mojang's own servers, once. No account, no sign-in. About 133 MB with the sound effects.",
+                "Download the game files", "Choose a folder you already have");
     }
 
-    private void status(final String text) {
+    /** The screen's one line of status: a stage with no bar, unless a download has numbers to show. */
+    private void say(final String text) {
         runOnUiThread(new Runnable() {
-            @Override public void run() { statusView.setText(text); }
+            @Override public void run() {
+                stageText = text;
+                view.showWorking(stageState, stageText, progressLabel, progressDetail, fraction);
+            }
         });
     }
+
+    private void stage(final String state, final String headline, final String label, final String detail, final float value) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                stageState = state;
+                stageText = headline;
+                progressLabel = label;
+                progressDetail = detail;
+                fraction = value;
+                view.showWorking(stageState, stageText, progressLabel, progressDetail, fraction);
+            }
+        });
+    }
+
+    private void status(final String text) { say(text); }
 
     // ---------------------------------------------------------------- downloading
 
     private void download() {
         if (busy) return;
         busy = true;
-        downloadButton.setEnabled(false);
-        chooseButton.setEnabled(false);
+        view.setBusy(true);
         new Thread(new Runnable() {
             @Override public void run() {
                 String failure = null;
@@ -225,12 +194,13 @@ public final class OfflineActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         busy = false;
-                        downloadButton.setEnabled(true);
-                        chooseButton.setEnabled(true);
+                        view.setBusy(false);
                         if (problem == null) {
                             accept(new File(getFilesDir(), "game/assets"));
                         } else {
-                            status("The download did not finish: " + problem + "\nPress the button again to carry on where it stopped.");
+                            view.showError("Not finished", "The download stopped.",
+                                    "What happened", problem + " Press the button again: every file resumes where it stopped.",
+                                    "Try again", "Choose a folder instead");
                         }
                     }
                 });
@@ -359,7 +329,7 @@ public final class OfflineActivity extends Activity {
     private void downloadMusic() {
         if (busy) return;
         busy = true;
-        musicButton.setEnabled(false);
+        view.setBusy(true);
         new Thread(new Runnable() {
             @Override public void run() {
                 String failure = null;
@@ -372,9 +342,14 @@ public final class OfflineActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         busy = false;
-                        musicButton.setEnabled(true);
-                        if (problem != null) status("The music download did not finish: " + problem + "\nPress the button again to carry on.");
-                        else musicButton.setVisibility(View.GONE);
+                        view.setBusy(false);
+                        if (problem != null) {
+                            view.showError("Not finished", "The music stopped.",
+                                    "What happened", problem + " Press Menu, then Add music and discs, to carry on.",
+                                    "Try again", "Choose a folder instead");
+                        } else {
+                            accept(assets);
+                        }
                     }
                 });
             }
@@ -646,7 +621,7 @@ public final class OfflineActivity extends Activity {
             return;
         }
         busy = true;
-        playButton.setEnabled(false);
+        view.setBusy(true);
         status("Looking for the game's files in " + picked.getAbsolutePath() + " …");
         new Thread(new Runnable() {
             @Override public void run() {
@@ -667,9 +642,11 @@ public final class OfflineActivity extends Activity {
                         busy = false;
                         if (root != null) {
                             accept(root);
+                        } else if (assets != null) {
+                            accept(assets);
                         } else {
-                            playButton.setEnabled(assets != null);
-                            status(failure);
+                            view.showError("Not ready", "That folder did not work.",
+                                    "What was found", failure, "Download the game files", "Choose another folder");
                         }
                     }
                 });
@@ -881,10 +858,16 @@ public final class OfflineActivity extends Activity {
         assets = root;
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                pathView.setText("Game files: " + assets.getAbsolutePath());
-                playButton.setEnabled(true);
-                if (!soundsReady(true)) musicButton.setVisibility(View.VISIBLE);
-                status("Ready. Play starts the game offline." + (source.isEmpty() ? "" : " (" + source + ")"));
+                final boolean sounds = soundsReady(false);
+                view.setMusicAvailable(!soundsReady(true));
+                view.showReady("Ready", "Everything is in place.",
+                        "Starts Falcon offline. No account, no sign-in.",
+                        "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION,
+                        new String[]{
+                                "PLAYER Player",
+                                "FILES " + (sounds ? "assets · sounds" : "assets only"),
+                                "SOURCE " + (source.isEmpty() ? "local folder" : source),
+                        });
             }
         });
         getSharedPreferences("falcon", MODE_PRIVATE).edit().putString("assets", root.getAbsolutePath()).apply();
@@ -900,7 +883,7 @@ public final class OfflineActivity extends Activity {
             return;
         }
         busy = true;
-        playButton.setEnabled(false);
+        view.setBusy(true);
         status("Downloading Falcon's data tables (about 2.4 MB, once)…");
         new Thread(new Runnable() {
             @Override public void run() {
@@ -918,11 +901,12 @@ public final class OfflineActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         busy = false;
+                        view.setBusy(false);
                         if (failure == null && new File(data, "registries.json").isFile()) {
                             startGame(data);
                         } else {
-                            status("Could not get the data tables: " + failure);
-                            playButton.setEnabled(true);
+                            view.showError("Not ready", "The data tables are missing.",
+                                    "What happened", String.valueOf(failure), "Try again", "Choose a folder instead");
                         }
                     }
                 });
