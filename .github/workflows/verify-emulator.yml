@@ -184,6 +184,17 @@ jobs:
           "$adb" exec-out screencap -p > emulator/folder-jar.png
           dump; cp /tmp/u.xml emulator/ui-folder-jar.xml || true
 
+          # --- 2b. the same jar under an older version's name: the app must refuse it and say why ------
+          "$adb" shell pm clear xyz.literaluu.falcon > /dev/null
+          "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
+          "$adb" shell mkdir -p /sdcard/nuxold/versions/26.3
+          "$adb" push /tmp/nux/versions/26.4/26.4.jar /sdcard/nuxold/versions/26.3/26.3.jar
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/nuxold
+          sleep 12
+          dump; cp /tmp/u.xml emulator/ui-old-version.xml || true
+          "$adb" exec-out screencap -p > emulator/old-version.png
+          grep -qi 'expects 26.4' /tmp/u.xml && echo "the app refused the older version and said why" || echo "NO version message on screen"
+
           # --- 3. a launcher's asset store: assets/objects + assets/indexes ----------------------------
           rm -rf /tmp/nuxstore && mkdir -p /tmp/nuxstore/objects /tmp/nuxstore/indexes
           unzip -q -j /tmp/nux/versions/26.4/26.4.jar \
