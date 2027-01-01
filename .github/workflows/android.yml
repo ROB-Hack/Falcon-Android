@@ -50,7 +50,7 @@ jobs:
 
       - name: Apply the offline layer
         run: |
-          git -C upstream apply "$GITHUB_WORKSPACE/patches/0001-offline-build-without-ownership-check.patch"
+          for patch in patches/*.patch; do git -C upstream apply "$GITHUB_WORKSPACE/$patch"; done
           cp overlay/android/AndroidManifest.xml upstream/android/AndroidManifest.xml
           cp overlay/android/java/xyz/literaluu/falcon/OfflineActivity.java upstream/android/java/xyz/literaluu/falcon/OfflineActivity.java
           git -C upstream status --short
