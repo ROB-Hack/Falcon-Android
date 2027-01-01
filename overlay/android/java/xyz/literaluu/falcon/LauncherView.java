@@ -399,7 +399,9 @@ final class LauncherView extends View {
             y = secondaryRect.bottom;
         }
         final float blockHeight = y;
-        final float top = wide ? Math.max(dpRaw(24), (navBarTop - dp(12) - blockHeight) / 2f) : playerRect.bottom + dp(22);
+        final float top = wide
+                ? Math.max(dpRaw(24), (navBarTop - dp(12) - blockHeight) / 2f)
+                : Math.max(dpRaw(72), Math.min(playerRect.bottom + dp(22), navBarTop - dp(10) - blockHeight));
         final float shift = top;  // the action zone starts here
 
         // store the offset in the unused fields of the rects' owner: recompute the rectangles at the final place
@@ -511,22 +513,19 @@ final class LauncherView extends View {
     }
 
     /** A heading over a stack of rows: the label on the left, the fact on the right, a hairline between. */
-    private float drawRows(Canvas canvas, float top, String[][] rows) {
+    private float drawRows(Canvas canvas, float top, String[][] rows, float rowH, float limit) {
         float y = top;
         for (String[] row : rows) {
+            if (y + rowH > limit) break;   // (a short screen shows the rows that fit, not a stack running under the rail)
             final String label = row[0], value = row.length > 1 ? row[1] : "";
-            stroke.setColor(LINE);
-            canvas.drawLine(mainX, y + dp(42), mainRight, y + dp(42), stroke);
-            text(canvas, label.toUpperCase(), mainX, y + dp(17), LABEL + 1, MUTED, mono, 0.18f);
+            text(canvas, label.toUpperCase(), mainX, y + rowH * 0.36f, LABEL + 1, MUTED, mono, 0.18f);
             if (!value.isEmpty()) {
-                final float width = Math.min(mainW - dp(80), measure(value, DETAIL + 2, sans, 0f));
-                text(canvas, ellipsis(value, DETAIL + 2, mainW - dp(80)), mainX, y + dp(34), DETAIL + 2, TEXT, sans, 0f);
-                if (width < 0) y += 0;
+                text(canvas, ellipsis(value, DETAIL + 2, mainW - dp(70)), mainX, y + rowH * 0.76f, DETAIL + 2, TEXT, sans, 0f);
             }
-            y += dp(46);
+            y += rowH;
+            stroke.setColor(LINE);
+            canvas.drawLine(mainX, y, mainRight, y, stroke);
         }
-        stroke.setColor(LINE);
-        canvas.drawLine(mainX, y, mainRight, y, stroke);
         return y;
     }
 
@@ -553,13 +552,16 @@ final class LauncherView extends View {
 
     /** Files: what the phone actually holds, and the two things he can do about it. */
     private void drawFiles(Canvas canvas) {
-        final float start = Math.max(dpRaw(20), actionTop - dp(6));
+        final float start = dpRaw(18);
         drawHeading(canvas, "ON THIS PHONE", "The game files", start);
-        float y = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) * 1f + dp(12);
-        y = drawRows(canvas, y, fileRows);
-
+        final float bodyTop = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) + dp(10);
         final float buttonW = Math.min(mainW, dp(420));
-        filesFolderRect.set(mainX, y + dp(16), mainX + buttonW, y + dp(16) + dp(52));
+        final float buttonsH = dp(14) + dp(52) + dp(8) + dp(44) + dp(6) + dp(40);
+        final float room = Math.max(dp(60), navBarTop - dp(8) - bodyTop - buttonsH);
+        final float rowH = Math.max(dp(30), Math.min(dp(44), room / Math.max(1, fileRows.length)));
+        final float y = drawRows(canvas, bodyTop, fileRows, rowH, navBarTop - dp(8) - buttonsH);
+
+        filesFolderRect.set(mainX, y + dp(14), mainX + buttonW, y + dp(14) + dp(52));
         drawButton(canvas, filesFolderRect, "OPEN THE GAME FOLDER", pressedId == 36);
         filesPickRect.set(mainX, filesFolderRect.bottom + dp(8), mainX + buttonW, filesFolderRect.bottom + dp(8) + dp(44));
         drawButton(canvas, filesPickRect, "USE A FOLDER I ALREADY HAVE", pressedId == 37);
@@ -570,7 +572,7 @@ final class LauncherView extends View {
 
     /** Shaders: the honest state of this driver, and the folder the packs go in. */
     private void drawShaders(Canvas canvas) {
-        final float start = Math.max(dpRaw(20), actionTop - dp(6));
+        final float start = dpRaw(18);
         drawHeading(canvas, "SHADERS", "Shader packs", start);
         float y = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) + dp(14);
 
@@ -590,7 +592,8 @@ final class LauncherView extends View {
         }
         y += Math.max(cardH, noteY - y + dp(10)) + dp(12);
 
-        shaderFolderRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(52));
+        final float buttonTop = Math.min(y, navBarTop - dp(8) - dp(52));
+        shaderFolderRect.set(mainX, buttonTop, mainX + Math.min(mainW, dp(420)), buttonTop + dp(52));
         drawButton(canvas, shaderFolderRect, "OPEN THE SHADERPACKS FOLDER", pressedId == 39);
     }
 
