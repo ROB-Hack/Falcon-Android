@@ -1,5 +1,5 @@
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 3ededc4..c3ebf2f 100644
+index 3ededc4..5f63131 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
 @@ -36,6 +36,10 @@
@@ -13,7 +13,7 @@ index 3ededc4..c3ebf2f 100644
  namespace falcon::android {
  void showError(const std::string& message);  // (defined below: the app's own dialog)
  }
-@@ -127,31 +131,48 @@ std::string vulkanSummary() {
+@@ -127,31 +131,53 @@ std::string vulkanSummary() {
  std::string graphicsDiagnostics() { return {}; }
  #endif
  
@@ -23,9 +23,14 @@ index 3ededc4..c3ebf2f 100644
 -    static MesaEgl api = [] {
 +    // Which EGL this build talks to: Mesa's when the game asked for desktop OpenGL, the phone's own otherwise. The Zink
 +    // build used to send every call to Mesa, so its OpenGL ES path died with Mesa - that is the bug this replaces.
-+    static MesaEgl desktopEgl = loadEgl(true);
-+    static MesaEgl systemEgl = loadEgl(false);
-+    return g_clientApi == GLFW_OPENGL_API ? desktopEgl : systemEgl;
++#ifdef FALCON_ZINK
++    if (g_clientApi == GLFW_OPENGL_API) {
++        static MesaEgl desktopEgl = loadEgl(true);
++        return desktopEgl;
++    }
++#endif
++    static MesaEgl systemEgl = loadEgl(false);  // (the phone's own EGL: the ES path, and the ordinary build's only one)
++    return systemEgl;
 +}
 +
 +MesaEgl& loadEgl(bool desktop) {
@@ -82,7 +87,7 @@ index 3ededc4..c3ebf2f 100644
          }
          const auto load = [&e](const char* name) { return dlsym(e.library, name); };
          e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
-@@ -170,8 +191,7 @@ MesaEgl& mesaEgl() {
+@@ -170,8 +196,7 @@ MesaEgl& mesaEgl() {
          e.queryString = reinterpret_cast<PFNEGLQUERYSTRINGPROC>(load("eglQueryString"));
          e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
          return e;
@@ -92,7 +97,7 @@ index 3ededc4..c3ebf2f 100644
  }
  
  // What the display says it is: Mesa's own EGL answers with its version, the phone's with the vendor's.
-@@ -378,7 +398,6 @@ using falcon::android::Event;
+@@ -378,7 +403,6 @@ using falcon::android::Event;
  using falcon::android::state;
  
  namespace {
