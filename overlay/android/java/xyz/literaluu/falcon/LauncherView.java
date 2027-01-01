@@ -14,6 +14,7 @@ import android.view.View;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.List;
 
 /**
@@ -522,6 +523,7 @@ final class LauncherView extends View {
     private float drawRows(Canvas canvas, float top, String[][] rows, float rowH, float limit) {
         float y = top;
         for (String[] row : rows) {
+            if (row.length > 1 && row[0].toLowerCase(Locale.US).contains("folder")) continue;  // (drawn as the page's own line)
             if (y + rowH > limit) break;   // (a short screen shows the rows that fit, not a stack running under the rail)
             final String label = row[0], value = row.length > 1 ? row[1] : "";
             text(canvas, label.toUpperCase(), mainX, y + rowH * 0.36f, LABEL + 1, MUTED, mono, 0.18f);
@@ -558,22 +560,42 @@ final class LauncherView extends View {
 
     /** Files: what the phone actually holds, and the two things he can do about it. */
     private void drawFiles(Canvas canvas) {
-        final float start = dpRaw(18);
-        drawHeading(canvas, "ON THIS PHONE", "The game files", start);
-        final float bodyTop = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) + dp(10);
-        final float buttonW = Math.min(mainW, dp(420));
-        final float buttonsH = dp(14) + dp(52) + dp(8) + dp(44) + dp(6) + dp(40);
-        final float room = Math.max(dp(60), navBarTop - dp(8) - bodyTop - buttonsH);
-        final float rowH = Math.max(dp(30), Math.min(dp(44), room / Math.max(1, fileRows.length)));
-        final float y = drawRows(canvas, bodyTop, fileRows, rowH, navBarTop - dp(8) - buttonsH);
+        final float start = dpRaw(16);
+        float y = start;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(RED);
+        canvas.drawRect(mainX, y, mainX + dp(26) * Math.max(0.06f, enterAmount), y + dp(2), paint);
+        y += dp(2) + dp(8);
+        text(canvas, "ON THIS PHONE", mainX, y + dp(LABEL), LABEL, DIM, mono, 0.26f);
+        y += dp(LABEL) + dp(12);
+        text(canvas, "The game files", mainX, y + dp(24), 24, TEXT, sans, -0.01f);
+        y += dp(24) + dp(6);
+        // the folder itself, in one line under the title: the row it used to be took half the page
+        String folder = "";
+        for (String[] row : fileRows) {
+            if (row.length > 1 && row[0].toLowerCase(Locale.US).contains("folder")) folder = row[1];
+        }
+        if (!folder.isEmpty()) {
+            text(canvas, ellipsis(folder, DETAIL - 1, mainW), mainX, y + dp(DETAIL), DETAIL - 1, MUTED, mono, 0.02f);
+            y += dp(DETAIL * 1.6f);
+        }
+        y += dp(8);
 
-        filesFolderRect.set(mainX, y + dp(14), mainX + buttonW, y + dp(14) + dp(52));
-        drawButton(canvas, filesFolderRect, "OPEN THE GAME FOLDER", pressedId == 36);
-        filesPickRect.set(mainX, filesFolderRect.bottom + dp(8), mainX + buttonW, filesFolderRect.bottom + dp(8) + dp(44));
-        drawButton(canvas, filesPickRect, "USE A FOLDER I ALREADY HAVE", pressedId == 37);
-        filesMusicRect.set(mainX, filesPickRect.bottom + dp(4), mainRight, filesPickRect.bottom + dp(4) + dp(44));
+        final float actionsH = dp(6) + dp(46) + dp(4) + dp(30);
+        final float room = Math.max(dp(60), navBarTop - dp(8) - y - actionsH);
+        final int count = Math.max(1, fileRows.length - (folder.isEmpty() ? 0 : 1));
+        final float rowH = Math.max(dp(26), Math.min(dp(40), room / count));
+        y = drawRows(canvas, y, fileRows, rowH, navBarTop - dp(8) - actionsH);
+
+        final float gap = dp(8);
+        final float halfW = (mainW - gap) / 2f;
+        filesFolderRect.set(mainX, y + dp(6), mainX + halfW, y + dp(6) + dp(46));
+        drawButton(canvas, filesFolderRect, "OPEN THE FOLDER", pressedId == 36);
+        filesPickRect.set(mainX + halfW + gap, y + dp(6), mainRight, y + dp(6) + dp(46));
+        drawButton(canvas, filesPickRect, "USE A FOLDER", pressedId == 37);
+        filesMusicRect.set(mainX, filesPickRect.bottom + dp(4), mainRight, filesPickRect.bottom + dp(4) + dp(30));
         text(canvas, soundsReadyHint ? "Add music and discs" : "Sound effects: not downloaded yet", mainX,
-                filesMusicRect.centerY() + dp(5), LINK, soundsReadyHint ? MUTED : RED_HI, sans, 0f);
+                filesMusicRect.centerY() + dp(4), LINK - 1, soundsReadyHint ? MUTED : RED_HI, sans, 0f);
     }
 
     /** Shaders: the honest state of this driver, and the folder the packs go in. */
