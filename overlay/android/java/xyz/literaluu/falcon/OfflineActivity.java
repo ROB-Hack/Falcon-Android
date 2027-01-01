@@ -89,9 +89,11 @@ public final class OfflineActivity extends Activity {
             }
         });
         setContentView(view);
+        view.setCapabilities(getPackageName().endsWith(".zink"));  // (the test build can offer shader packs; the ordinary one cannot)
 
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
         autoplay = getIntent() != null && getIntent().getBooleanExtra("autoplay", false);
+        final boolean autoDownload = getIntent() != null && getIntent().getBooleanExtra("download", false);
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty()) {
             useFolder(new File(fromIntent));
@@ -110,6 +112,11 @@ public final class OfflineActivity extends Activity {
         if (!savedPath.isEmpty() && check(new File(savedPath)) == null) {
             accept(new File(savedPath));
             return;
+        }
+        if (autoDownload) {  // (a scripted run: press the red button for it)
+            view.postDelayed(new Runnable() {
+                @Override public void run() { download(); }
+            }, 1200);
         }
         view.showEmpty("First run", "No game files yet.",
                 "Falcon fetches the game from Mojang's own servers, once. No account, no sign-in. About 133 MB with the sound effects, and it needs that much free.",

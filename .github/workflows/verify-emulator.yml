@@ -144,10 +144,14 @@ jobs:
           sleep 8
           "$adb" exec-out screencap -p > emulator/state-1-first-run.png
 
-          # 2. downloading: the red button is the download
+          # 2. downloading: the red button is the download (the app is started with --ez download for this, so a layout
+          #    change cannot make the script miss the button), and the whole flow is recorded for the motion.
           "$adb" root > /dev/null 2>&1 || true
-          sleep 3
-          "$adb" shell input tap 1150 640
+          "$adb" shell pm clear xyz.literaluu.falcon > /dev/null
+          "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
+          "$adb" shell rm -f /sdcard/rec.mp4
+          ("$adb" shell screenrecord --time-limit 20 --bit-rate 3000000 /sdcard/rec.mp4 > /dev/null 2>&1 &)
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --ez download true
           sleep 30
           "$adb" exec-out screencap -p > emulator/state-2-downloading.png
           for i in $(seq 1 45); do
@@ -159,6 +163,17 @@ jobs:
           done
           sleep 5
           "$adb" exec-out screencap -p > emulator/state-3-ready.png
+          # the two capability rows, opened, and a button held down: the screen's own answers to a finger
+          "$adb" shell input tap 1170 850
+          sleep 1
+          "$adb" exec-out screencap -p > emulator/state-5-rows.png
+          "$adb" shell input tap 1170 560
+          sleep 1
+          "$adb" shell input swipe 1170 610 1170 610 900 &
+          sleep 0.4
+          "$adb" exec-out screencap -p > emulator/state-6-pressed.png
+          wait || true
+          "$adb" pull /sdcard/rec.mp4 emulator/recording.mp4 > /dev/null 2>&1 || true
           "$adb" shell "du -sh /data/data/xyz.literaluu.falcon/files 2>/dev/null; ls /data/data/xyz.literaluu.falcon/files/game 2>/dev/null" | tee emulator/storage.txt
           "$adb" logcat -d > emulator/logcat.txt || true
 
