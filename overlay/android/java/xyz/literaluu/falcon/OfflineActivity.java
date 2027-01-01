@@ -495,11 +495,10 @@ public final class OfflineActivity extends Activity {
                 try {
                     found = resolveInstall(picked);
                     if (found == null) {
-                        problem = "No game files found in " + picked.getAbsolutePath()
-                                + ". Pick the launcher's folder (the one with versions and assets inside it), or use the download button.";
+                        problem = explainMissing(picked);
                     }
                 } catch (Exception e) {
-                    problem = e.toString();
+                    problem = e.toString() + " (looked in " + picked.getAbsolutePath() + ")";
                 }
                 final File root = found;
                 final String failure = problem;
@@ -516,6 +515,25 @@ public final class OfflineActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /**
+     * What to tell him when a folder did not work: the folders that were searched, and the first file the title
+     * screen needs that is still missing from where the assets would have been written.
+     */
+    private String explainMissing(File picked) {
+        StringBuilder text = new StringBuilder();
+        text.append("Nothing usable in ").append(picked.getAbsolutePath()).append(".\n");
+        text.append("Looked for: versions/*/*.jar, assets/objects + assets/indexes, assets/minecraft.\n");
+        File out = new File(getFilesDir(), "game/assets");
+        if (out.isDirectory() && out.list() != null && out.list().length > 0) {
+            String missing = check(out);
+            text.append("After unpacking, ").append(out.getAbsolutePath()).append(" is missing: ").append(missing);
+        } else {
+            text.append("Nothing was unpacked into ").append(out.getAbsolutePath()).append(".");
+        }
+        text.append("\nPick the launcher's folder (the one with versions and assets inside it), or use the download button.");
+        return text.toString();
     }
 
     /** The assets folder to play from, or null when nothing usable was found. */
