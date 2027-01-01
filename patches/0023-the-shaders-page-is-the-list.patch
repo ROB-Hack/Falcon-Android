@@ -1,0 +1,76 @@
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 68a201a..dcc2f25 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -18,6 +18,7 @@
+ #include <filesystem>
+ 
+ #include <algorithm>
++#include <fstream>
+ #include <array>
+ #include <cctype>
+ #include <cmath>
+@@ -844,7 +845,38 @@ void VideoSettingsScreen::refreshShaderPacks() {
+     shaderListStale_ = false;
+ }
+ 
++// The compile report the Vulkan path writes when a pack is applied (src/vulkan/pack_glsl.cpp): its summary, and the first
++// stage that does not compile. Empty when the file is not about this pack.
++static std::string vulkanPackReport(const std::filesystem::path& reportFile, const std::string& id) {
++    std::ifstream in(reportFile);
++    if (!in) return {};
++    std::string pack, summary, firstFailure, line;
++    while (std::getline(in, line)) {
++        if (line.rfind("pack: ", 0) == 0) pack = line.substr(6);
++        else if (line.rfind("Vulkan: ", 0) == 0) summary = line;
++        else if (line.rfind("FAIL ", 0) == 0 && firstFailure.empty()) firstFailure = line.substr(5);
++    }
++    if (pack != id || summary.empty()) return {};
++    return summary + (firstFailure.empty() ? std::string() : " - first that does not: " + firstFailure);
++}
++
+ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
++    if (!gfxCaps().shaderPacks && gfxActiveApi() == GraphicsApi::Vulkan) {
++        // Vulkan: the client compiles the pack for this renderer as it applies it, and writes the report beside the packs.
++        services_.options.shaderPack = id;
++        if (services_.shadersChanged != nullptr) services_.shadersChanged();
++        if (id.empty()) {
++            shaderNote_ = "Shader packs are off.";
++            return;
++        }
++        const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(id) : nullptr;
++        const std::string name = pack != nullptr ? pack->name : id;
++        const std::filesystem::path report =
++                services_.shaders != nullptr ? services_.shaders->directory().parent_path() / "shaderpack-report.txt" : std::filesystem::path();
++        const std::string compiled = report.empty() ? std::string() : vulkanPackReport(report, id);
++        shaderNote_ = compiled.empty() ? name + ": compiling for Vulkan..." : name + ": " + compiled;
++        return;
++    }
+     if (!gfxCaps().shaderPacks) {
+         shaderNote_ = gl::glesMode()
+             ? "Shader packs need the desktop OpenGL renderer. This build draws with OpenGL ES on a phone, so packs cannot run here."
+@@ -922,7 +954,7 @@ const Texture2D* VideoSettingsScreen::listingImage(const std::string& url) {
+ 
+ void VideoSettingsScreen::filesDropped(const std::vector<std::filesystem::path>& paths) {
+     if (model_->searching() || model_->page != kShadersPage) return;  // (the page has to be open)
+-    if (!gfxCaps().shaderPacks) {  // (installing is fine, but say why it would not run)
++    if (!gfxCaps().shaderPacks && gfxActiveApi() != GraphicsApi::Vulkan) {  // (installing is fine, but say why it would not run)
+         for (const std::filesystem::path& path : paths) installShaderPack(path);
+         shaderNote_ = "Installed; shader packs need the OpenGL or Direct3D 9 renderer to run.";
+         return;
+@@ -934,10 +966,11 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+     const Layout& l = layout_;
+     shaderCards_.clear();
+ 
+-    // A shader pack is GLSL compiled while the game runs, and only the OpenGL and Direct3D 9 renderers
+-    // do that: the Vulkan renderer runs its own precompiled shaders and the software renderer has no
+-    // compiler for a pack's. The page says what to switch instead of listing packs that cannot run.
+-    if (!gfxCaps().shaderPacks) {
++    // The Vulkan renderer compiles a pack's GLSL to SPIR-V when it loads it (src/vulkan/pack_glsl.cpp), so the list is the
++    // list there too; whether a given pack compiles is what its report says, not a reason to hide the page. The other
++    // renderers without a pack compiler still say what to switch instead of listing packs that cannot run.
++    const bool listable = gfxCaps().shaderPacks || gfxActiveApi() == GraphicsApi::Vulkan;
++    if (!listable) {
+         const std::string title = "Shaders need the OpenGL or Direct3D 9 renderer";
+         int y = l.listY + l.listHeight / 2 - 20;
+         g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
