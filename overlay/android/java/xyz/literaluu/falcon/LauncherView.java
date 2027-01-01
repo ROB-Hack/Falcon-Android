@@ -456,22 +456,32 @@ final class LauncherView extends View {
     }
 
     private void drawHeader(Canvas canvas) {
-        final float wordSize = Math.max(dp(34), contentW * 0.085f);
-        text(canvas, "FALCON", contentX, navTop + wordSize * 0.86f, wordSize, kText, sansBold, 0.04f);
-        text(canvas, "Minecraft, rebuilt in C++.", contentX + dp(2), navTop + wordSize * 0.86f + dp(20),
-                Math.max(dp(11), wordSize * 0.26f), kMuted, sans, 0.01f);
+        final float wordDp = Math.max(30f, dpToWidth(0.075f));   // (a dp figure: text() applies the density itself)
+        text(canvas, "FALCON", contentX, navTop + dp(wordDp * 0.8f), wordDp, kText, sansBold, 0.04f);
+        text(canvas, "Minecraft, rebuilt in C++.", contentX + dp(2), navTop + dp(wordDp * 0.8f) + dp(18),
+                Math.max(11f, wordDp * 0.24f), kMuted, sans, 0.01f);
+    }
+
+    /** A fraction of the content width, in dp - what every size in this file is measured in. */
+    private float dpToWidth(float fraction) { return (contentW / (density * scale)) * fraction; }
+
+    /** Where the page content starts: under the wordmark, never on top of it. */
+    private float contentTop() {
+        final float wordDp = Math.max(30f, dpToWidth(0.075f));
+        return navTop + dp(wordDp * 0.8f) + dp(18) + dp(34);
     }
 
     /** The stepped mountain behind everything: blocks, not a gradient, with one bright square upper right. */
     private void drawMountain(Canvas canvas, int w, int h) {
         final float base = bottomBarTop;
+        final float floorY = contentTop();
         final float blockW = Math.max(dp(10), contentW / 46f);
         final int count = (int) Math.ceil((wide ? w : contentW) / blockW);
         final int seed = 7;
         for (int i = 0; i < count; ++i) {
             final float noise = ((i * 37 + seed * 11) % 13) / 13f;
             final float ridge = (float) Math.abs(Math.sin((i + seed) * 0.42f));
-            final float height = (0.12f + 0.55f * ridge * (0.6f + 0.4f * noise)) * (base - navTop);
+            final float height = (0.05f + 0.42f * ridge * (0.6f + 0.4f * noise)) * (base - floorY);
             final float left = contentX + i * blockW;
             if (left > (wide ? w : contentRight)) break;
             final float top = base - height;
@@ -493,13 +503,13 @@ final class LauncherView extends View {
     }
 
     private void drawPlayPage(Canvas canvas) {
-        float y = navTop + dp(96);
+        float y = contentTop();
         paint.setColor(kBrand);
         canvas.drawRect(contentX, y, contentX + dp(22) * Math.max(0.08f, enterAmount), y + dp(2), paint);
         y += dp(16);
         text(canvas, state.toUpperCase(Locale.US), contentX, y, 10, kMuted, mono, 0.26f);
         y += dp(20);
-        final float headSize = Math.max(dp(20), contentW * 0.032f);
+        final float headSize = Math.max(18f, dpToWidth(0.03f));
         for (String line : wrap(headline, headSize, sans, -0.01f, contentW)) {
             text(canvas, line, contentX, y, headSize, kText, sans, -0.01f);
             y += headSize * 1.2f;
@@ -659,11 +669,11 @@ final class LauncherView extends View {
     }
 
     private float pageTitle(Canvas canvas, String title, String subtitle) {
-        float y = navTop + dp(6);
+        float y = contentTop() - dp(34);
         paint.setColor(kBrand);
         canvas.drawRect(contentX, y, contentX + dp(22) * Math.max(0.08f, enterAmount), y + dp(2), paint);
         y += dp(18);
-        text(canvas, title, contentX, y + dp(14), Math.max(dp(18), contentW * 0.026f), kText, sans, -0.01f);
+        text(canvas, title, contentX, y + dp(14), Math.max(18f, dpToWidth(0.026f)), kText, sans, -0.01f);
         y += dp(30);
         if (subtitle != null && !subtitle.isEmpty()) {
             text(canvas, ellipsis(subtitle, 10.5f, contentW), contentX, y + dp(10), 10.5f, kMuted, mono, 0.02f);
