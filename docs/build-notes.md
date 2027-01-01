@@ -25,6 +25,13 @@ alias `falcon`, RSA 2048, valid 27 years. The certificate's SHA-256 fingerprint 
 match; a build signed with another key is refused by the phone until the old app is uninstalled. The key
 belongs to this repository and must not be replaced.
 
+## The first run
+
+`OfflineActivity` downloads the client jar (42.6 MB) and Falcon's data tables (2.4 MB) from Mojang's and
+Falcon's own public endpoints, unpacks `assets/` out of the jar, and starts the game. The emulator job runs
+exactly that path: it presses "Download the game files", waits for the screen to say it is ready, then presses
+"Play", and keeps `first-run.png`, `after-download.png`, `game.png` and the logcat.
+
 ## Delivering the build
 
 The repository is private, so its artifacts and any release on it are visible only to its owner. The APK is

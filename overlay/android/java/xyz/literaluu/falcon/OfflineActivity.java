@@ -19,12 +19,16 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -34,9 +38,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Starting Falcon without an account: the player picks the folder that holds the game's own files, this screen
- * points the client at it and starts it. The client is built without the ownership check (see README), and the
- * data tables the singleplayer world reads come from Falcon's own published data zip, downloaded once.
+ * Starting Falcon with no account at all, the way Starling and PojavLauncher do it: on first run the app fetches
+ * the vanilla client files itself from Mojang's public download endpoints, unpacks the game's assets out of the
+ * client jar into the app's own storage, and starts the client offline with a local name.
+ *
+ * The folder picker stays, for a copy of the game he already has.
  */
 public final class OfflineActivity extends Activity {
     /** What the title screen cannot do without; the same list the client checks (src/assets/asset_locator.cpp). */
@@ -50,12 +56,17 @@ public final class OfflineActivity extends Activity {
         "minecraft/lang/en_us.json",
         "minecraft/texts/splashes.txt",
     };
+    /** The Minecraft version Falcon's client is made for (launcher/src/app.hpp: gameVersion). */
+    private static final String GAME_VERSION = "26.4";
+    private static final String VERSION_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    /** Falcon's own data tables: no Mojang content in it, and the singleplayer world cannot read without it. */
     private static final String TABLES_URL =
             "https://github.com/itarqos5/Falcon/releases/download/v1.2.0/falcon-data-26.3.zip";
     private static final int ASK_STORAGE = 1;
 
     private TextView pathView;
     private TextView statusView;
+    private Button downloadButton;
     private Button chooseButton;
     private Button playButton;
     private File assets;
@@ -83,13 +94,19 @@ public final class OfflineActivity extends Activity {
         pathView.setPadding(0, pad / 2, 0, pad / 2);
         column.addView(pathView);
 
+        downloadButton = new Button(this);
+        downloadButton.setText("Download the game files");
+        downloadButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { download(); }
+        });
+        column.addView(downloadButton);
+
         chooseButton = new Button(this);
-        chooseButton.setText("Choose Minecraft folder");
+        chooseButton.setText("Or choose a folder you already have");
         chooseButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickFolder(); }
         });
-        column.addView(chooseButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        column.addView(chooseButton);
 
         playButton = new Button(this);
         playButton.setText("Play");
@@ -97,8 +114,7 @@ public final class OfflineActivity extends Activity {
         playButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { play(); }
         });
-        column.addView(playButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        column.addView(playButton);
 
         statusView = new TextView(this);
         statusView.setTextColor(0xffe0c0c0);
@@ -111,28 +127,261 @@ public final class OfflineActivity extends Activity {
 
         setContentView(column);
 
-        // For a scripted run (an emulator check): --es assets <folder> skips the folder browser.
+        // For a scripted run (an emulator check): --es assets <folder> skips everything and uses that folder.
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty() && check(new File(fromIntent)) == null) {
             accept(new File(fromIntent));
             return;
         }
 
+        // Already downloaded on an earlier run?
+        File downloaded = new File(getFilesDir(), "game/assets");
+        if (check(downloaded) == null) {
+            accept(downloaded);
+            return;
+        }
         SharedPreferences prefs = getSharedPreferences("falcon", MODE_PRIVATE);
         String savedPath = prefs.getString("assets", "");
-        if (!savedPath.isEmpty()) {
-            File dir = new File(savedPath);
-            String problem = check(dir);
-            if (problem == null) accept(dir);
-            else status("Saved folder no longer usable: " + problem);
-        } else {
-            status("Pick the folder that holds your Minecraft files (the one with assets inside it, or the assets folder itself).");
+        if (!savedPath.isEmpty() && check(new File(savedPath)) == null) {
+            accept(new File(savedPath));
+            return;
+        }
+        status("First run: press \"Download the game files\" and Falcon fetches the game from Mojang's own servers (about 43 MB). No account, no sign-in.");
+    }
+
+    private void status(final String text) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { statusView.setText(text); }
+        });
+    }
+
+    // ---------------------------------------------------------------- downloading
+
+    private void download() {
+        if (busy) return;
+        busy = true;
+        downloadButton.setEnabled(false);
+        chooseButton.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String failure = null;
+                try {
+                    File game = new File(getFilesDir(), "game");
+                    File jar = new File(game, "client-" + GAME_VERSION + ".jar");
+                    JSONObject version = fetchVersionJson();
+                    JSONObject client = version.getJSONObject("downloads").getJSONObject("client");
+                    String url = client.getString("url");
+                    String sha1 = client.getString("sha1");
+                    long size = client.getLong("size");
+
+                    if (!jar.isFile() || !sha1(jar).equalsIgnoreCase(sha1)) {
+                        status("Downloading the game's client file (" + (size / 1048576) + " MB)…");
+                        downloadFile(url, jar, sha1, size);
+                    }
+
+                    File assetsDir = new File(game, "assets");
+                    File marker = new File(game, "assets-" + sha1 + ".ok");
+                    if (!marker.isFile() || check(assetsDir) != null) {
+                        status("Unpacking the game's assets…");
+                        extractAssets(jar, assetsDir);
+                        marker.createNewFile();
+                    }
+
+                    File data = new File(getFilesDir(), "data");
+                    if (!new File(data, "registries.json").isFile()) {
+                        status("Downloading Falcon's data tables (about 2.4 MB)…");
+                        File zip = new File(game, "tables.zip");
+                        downloadFile(TABLES_URL, zip, null, -1);
+                        unzip(zip, data);
+                        zip.delete();
+                    }
+                    if (!new File(data, "registries.json").isFile()) throw new IOException("the data tables did not unpack");
+                } catch (Exception e) {
+                    failure = e.toString();
+                }
+                final String problem = failure;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        busy = false;
+                        downloadButton.setEnabled(true);
+                        chooseButton.setEnabled(true);
+                        if (problem == null) {
+                            accept(new File(getFilesDir(), "game/assets"));
+                        } else {
+                            status("The download did not finish: " + problem + "\nPress the button again to carry on where it stopped.");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** The version Falcon is made for, from Mojang's manifest. */
+    private JSONObject fetchVersionJson() throws Exception {
+        String manifest = readAll(VERSION_MANIFEST);
+        org.json.JSONArray versions = new JSONObject(manifest).getJSONArray("versions");
+        for (int i = 0; i < versions.length(); ++i) {
+            JSONObject v = versions.getJSONObject(i);
+            if (GAME_VERSION.equals(v.getString("id"))) {
+                return new JSONObject(readAll(v.getString("url")));
+            }
+        }
+        throw new IOException("Mojang's manifest has no version " + GAME_VERSION);
+    }
+
+    private String readAll(String url) throws IOException {
+        HttpURLConnection c = open(url);
+        try {
+            InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            in.close();
+            return out.toString("UTF-8");
+        } finally {
+            c.disconnect();
         }
     }
 
-    private void status(String text) {
-        statusView.setText(text);
+    private HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(20000);
+        c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", "Falcon-Android-offline/" + GAME_VERSION);
+        return c;
     }
+
+    /**
+     * Downloads to {@code target}, continuing a file that is already part way (an HTTP range request) and checking
+     * the SHA-1 the manifest gives. A phone's connection drops often: each attempt resumes rather than restarting.
+     */
+    private void downloadFile(String url, File target, String sha1, long size) throws Exception {
+        File part = new File(target.getPath() + ".part");
+        Exception last = null;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            try {
+                long have = part.isFile() ? part.length() : 0;
+                if (size > 0 && have == size) break;
+                HttpURLConnection c = open(url);
+                if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+                int code = c.getResponseCode();
+                if (code == 200 && have > 0) {
+                    have = 0;  // the server ignored the range: start again
+                    part.delete();
+                } else if (code != 200 && code != 206) {
+                    throw new IOException("HTTP " + code + " for " + url);
+                }
+                InputStream in = c.getInputStream();
+                OutputStream out = new FileOutputStream(part, have > 0);
+                byte[] buffer = new byte[65536];
+                long done = have;
+                long lastSaid = 0;
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                    done += n;
+                    if (done - lastSaid > 2097152) {  // (a line every 2 MB: the screen is redrawn that often, not more)
+                        lastSaid = done;
+                        say(size > 0
+                                ? String.format(Locale.US, "Downloading… %d of %d MB", done / 1048576, size / 1048576)
+                                : String.format(Locale.US, "Downloading… %d MB", done / 1048576));
+                    }
+                }
+                out.close();
+                in.close();
+                c.disconnect();
+                if (size > 0 && part.length() < size) throw new IOException("short file (" + part.length() + " of " + size + " bytes)");
+                if (sha1 != null && !sha1(part).equalsIgnoreCase(sha1)) {
+                    part.delete();
+                    throw new IOException("the file did not match its SHA-1");
+                }
+                if (target.exists()) target.delete();
+                if (!part.renameTo(target)) throw new IOException("could not put the file in place");
+                return;
+            } catch (Exception e) {
+                last = e;
+                status("Download interrupted (" + e.getMessage() + "); trying again…");
+                try { Thread.sleep(2000L * (attempt + 1)); } catch (InterruptedException ignored) { }
+            }
+        }
+        throw last != null ? last : new IOException("download failed");
+    }
+
+    private void say(String text) { status(text); }
+
+    private static String sha1(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-1");
+        InputStream in = new java.io.FileInputStream(file);
+        try {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = in.read(buffer)) > 0) digest.update(buffer, 0, n);
+        } finally {
+            in.close();
+        }
+        StringBuilder out = new StringBuilder();
+        for (byte b : digest.digest()) out.append(String.format(Locale.US, "%02x", b));
+        return out.toString();
+    }
+
+    /** The client jar carries the game's assets folder (textures, language files, fonts, splashes): about 6 MB of it. */
+    private void extractAssets(File jar, File outDir) throws IOException {
+        ZipInputStream zip = new ZipInputStream(new java.io.FileInputStream(jar));
+        try {
+            byte[] buffer = new byte[65536];
+            ZipEntry entry;
+            int written = 0;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (!name.startsWith("assets/") || name.endsWith("/")) continue;
+                File out = new File(outDir, name.substring("assets/".length()));
+                if (!out.getCanonicalPath().startsWith(outDir.getCanonicalPath())) continue;
+                File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                FileOutputStream stream = new FileOutputStream(out);
+                try {
+                    int n;
+                    while ((n = zip.read(buffer)) > 0) stream.write(buffer, 0, n);
+                } finally {
+                    stream.close();
+                }
+                if (++written % 2000 == 0) say("Unpacking the game's assets… " + written + " files");
+            }
+        } finally {
+            zip.close();
+        }
+    }
+
+    private void unzip(File zipFile, File outDir) throws IOException {
+        ZipInputStream zip = new ZipInputStream(new java.io.FileInputStream(zipFile));
+        try {
+            byte[] buffer = new byte[65536];
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                File out = new File(outDir, entry.getName());
+                if (!out.getCanonicalPath().startsWith(outDir.getCanonicalPath())) continue;
+                if (entry.isDirectory()) {
+                    out.mkdirs();
+                    continue;
+                }
+                File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                FileOutputStream stream = new FileOutputStream(out);
+                try {
+                    int n;
+                    while ((n = zip.read(buffer)) > 0) stream.write(buffer, 0, n);
+                } finally {
+                    stream.close();
+                }
+            }
+        } finally {
+            zip.close();
+        }
+    }
+
+    // ---------------------------------------------------------------- a folder he already has
 
     private boolean storageGranted() {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
@@ -147,9 +396,8 @@ public final class OfflineActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             status("Allow \"All files access\" for Falcon, then choose the folder.");
             try {
-                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:" + getPackageName()));
-                startActivity(intent);
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
             } catch (Exception e) {
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
@@ -247,11 +495,17 @@ public final class OfflineActivity extends Activity {
             return;
         }
         assets = root;
-        pathView.setText("Game files: " + root.getAbsolutePath());
-        playButton.setEnabled(true);
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                pathView.setText("Game files: " + assets.getAbsolutePath());
+                playButton.setEnabled(true);
+                status("Ready. Play starts the game offline.");
+            }
+        });
         getSharedPreferences("falcon", MODE_PRIVATE).edit().putString("assets", root.getAbsolutePath()).apply();
-        status("Ready. Play starts the game offline.");
     }
+
+    // ---------------------------------------------------------------- playing
 
     private void play() {
         if (assets == null || busy) return;
@@ -262,12 +516,16 @@ public final class OfflineActivity extends Activity {
         }
         busy = true;
         playButton.setEnabled(false);
-        status("Downloading the game's data tables (about 2.4 MB, once)…");
+        status("Downloading Falcon's data tables (about 2.4 MB, once)…");
         new Thread(new Runnable() {
             @Override public void run() {
                 String error = null;
                 try {
-                    downloadTables(data);
+                    File zip = new File(getFilesDir(), "game/tables.zip");
+                    zip.getParentFile().mkdirs();
+                    downloadFile(TABLES_URL, zip, null, -1);
+                    unzip(zip, data);
+                    zip.delete();
                 } catch (Exception e) {
                     error = e.toString();
                 }
@@ -304,44 +562,5 @@ public final class OfflineActivity extends Activity {
         intent.putExtra("token", "");
         intent.putExtra("arguments", arguments);
         startActivity(intent);
-    }
-
-    /** Falcon's own data tables (registries, worldgen, …): no game assets and no Mojang files in it. */
-    private void downloadTables(File data) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(TABLES_URL).openConnection();
-        connection.setInstanceFollowRedirects(true);
-        connection.setConnectTimeout(20000);
-        connection.setReadTimeout(60000);
-        connection.setRequestProperty("User-Agent", "Falcon-Android-offline");
-        InputStream in = connection.getInputStream();
-        try {
-            ZipInputStream zip = new ZipInputStream(in);
-            byte[] buffer = new byte[65536];
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                File out = new File(data, entry.getName());
-                if (!out.getCanonicalPath().startsWith(data.getCanonicalPath())) continue;
-                if (entry.isDirectory()) {
-                    out.mkdirs();
-                    continue;
-                }
-                File parent = out.getParentFile();
-                if (parent != null) parent.mkdirs();
-                FileOutputStream stream = new FileOutputStream(out);
-                try {
-                    int n;
-                    while ((n = zip.read(buffer)) > 0) stream.write(buffer, 0, n);
-                } finally {
-                    stream.close();
-                }
-            }
-            zip.close();
-        } finally {
-            in.close();
-            connection.disconnect();
-        }
-        if (!new File(data, "registries.json").isFile()) {
-            throw new IOException(String.format(Locale.US, "the zip held no registries.json"));
-        }
     }
 }

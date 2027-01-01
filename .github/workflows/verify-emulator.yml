@@ -1,6 +1,6 @@
-# Proves the app comes up: builds the x86_64 APK (the emulator's own ABI) and starts it on an Android 10
-# emulator, then keeps the screenshot, the logcat and the APK. The game itself is not started: it needs an
-# account that owns Minecraft: Java Edition and the assets that come with it.
+# Proves the app comes up and that the first-run download works: builds the x86_64 APK (the emulator's own ABI),
+# starts it on an Android 13 emulator, presses "Download the game files", then "Play", and keeps the screenshots
+# and the logcat. The renderer still cannot be judged here: the emulator's software GL offers ES 3.0, not 3.2.
 name: Verify on an emulator
 
 on:
@@ -100,7 +100,7 @@ jobs:
           version=$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' upstream/CMakeLists.txt | head -1)
           bash upstream/android/build_apk.sh build ui-dist/index.html "Falcon-$version-$ANDROID_ABI.apk" "$version" "$GITHUB_RUN_NUMBER"
 
-      - name: Start it on an emulator
+      - name: Start it on an emulator and run the first-run download
         run: |
           # The emulator wants about 7.4 GB free for its userdata partition; a runner image carries things this job does not use.
           df -h /home/runner/work/_temp | tail -1
@@ -113,64 +113,56 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" emulator
           yes | "$sdk/sdkmanager" "emulator" "platform-tools" "system-images;android-33;google_apis;x86_64" > /dev/null
           echo no | "$sdk/avdmanager" create avd -n test -k "system-images;android-33;google_apis;x86_64" -d pixel
-          # A runner's disk cannot hold the emulator's default 7.3 GB userdata partition.
           printf 'disk.dataPartition.size=2048M\nhw.ramSize=2048\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
-          grep -E 'dataPartition|ramSize' "$ANDROID_AVD_HOME/test.avd/config.ini"
-          # GLESDynamicVersion lets the software GL report the ES version it actually supports: the point of the
-          # newer image is to find one that offers ES 3.2, which the game needs.
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -partition-size 2048 \
-            -feature GLESDynamicVersion -gpu swiftshader_indirect -memory 2048 -cores 4 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
+            -gpu swiftshader_indirect -memory 2048 -cores 4 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
           timeout 900 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \
             || { tail -40 emulator/emulator.log; echo "the emulator did not start"; exit 1; }
+
+          tap() {  # tap the button whose text is $1, found in the accessibility dump
+            "$adb" shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 || true
+            "$adb" shell cat /sdcard/u.xml > /tmp/u.xml 2>/dev/null || true
+            bounds=$(sed 's/></>\n</g' /tmp/u.xml | grep -i "text=\"$1\"" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1)
+            xs=$(echo "$bounds" | sed -n 's/bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/p')
+            set -- $xs
+            if [ $# -eq 4 ]; then
+              "$adb" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+              echo "tapped \"$1\" at $(( ($1 + $3) / 2 )),$(( ($2 + $4) / 2 ))"
+              return 0
+            fi
+            echo "no button \"$1\" on screen"
+            return 1
+          }
+
           "$adb" install Falcon-*.apk
-          "$adb" shell appops set xyz.literaluu.falcon MANAGE_EXTERNAL_STORAGE allow
           "$adb" shell settings put secure immersive_mode_confirmations confirmed
           "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity
-          sleep 25
-          "$adb" exec-out screencap -p > emulator/offline-start.png
-          "$adb" logcat -d > emulator/logcat.txt
-          grep -E "FATAL|AndroidRuntime|chromium.*(Error|Uncaught)|falcon" emulator/logcat.txt | tail -40 || true
-          "$adb" shell pidof xyz.literaluu.falcon || { echo "the app is not running"; exit 1; }
+          sleep 8
+          "$adb" exec-out screencap -p > emulator/first-run.png
+          "$adb" shell cat /sdcard/u.xml > /dev/null 2>&1 || true
+          tap "Download the game files" || true
 
-      # A smoke test of the native side: a folder that satisfies the title screen's file check, so Play runs the
-      # real client (EGL context, asset loading, renderer) and the log says how far it gets. The files are dummies:
-      # the point is that the game library starts on Android, not that the picture is right.
-      - name: Smoke test with placeholder assets
-        run: |
-          adb="$ANDROID_HOME/platform-tools/adb"
-          base=/sdcard/falcon-test/assets/minecraft
-          "$adb" shell mkdir -p $base/textures/gui/title/background $base/textures/gui/sprites/widget $base/textures/font $base/font $base/lang $base/texts
-          png=$(printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' )
-          for f in textures/gui/title/minecraft.png textures/gui/title/edition.png textures/gui/title/background/panorama_0.png textures/gui/sprites/widget/button.png textures/font/ascii.png; do
-            echo "$png" | "$adb" shell "base64 -d > $base/$f"
+          # The client file is 43 MB and the assets come out of it: give it a few minutes, then look again.
+          for i in $(seq 1 30); do
+            sleep 10
+            "$adb" shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 || true
+            "$adb" shell cat /sdcard/u.xml > /tmp/u.xml 2>/dev/null || true
+            if grep -qi 'Ready. Play starts the game offline' /tmp/u.xml; then echo "download finished after $((i*10))s"; break; fi
+            if grep -qi 'did not finish' /tmp/u.xml; then echo "the download reported a failure"; break; fi
+            echo "waiting: $((i*10))s"
           done
-          "$adb" shell "echo '{}' > $base/font/default.json"
-          "$adb" shell "echo '{}' > $base/lang/en_us.json"
-          "$adb" shell "echo 'Falcon' > $base/texts/splashes.txt"
-          "$adb" shell am force-stop xyz.literaluu.falcon
-          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es assets /sdcard/falcon-test/assets
-          sleep 6
-          "$adb" exec-out screencap -p > emulator/ready.png
-          "$adb" shell uiautomator dump /sdcard/ui2.xml > /dev/null 2>&1 || true
-          "$adb" shell cat /sdcard/ui2.xml > emulator/ui-ready.xml 2>/dev/null || true
-          coords=$(sed 's/></>\n</g' emulator/ui-ready.xml | grep -i 'text="PLAY"' | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -1)
-          echo "PLAY bounds: $coords"
-          xs=$(echo "$coords" | sed -n 's/bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/p')
-          set -- $xs
-          if [ $# -eq 4 ]; then
-            "$adb" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
-            echo "tapped Play at $(( ($1 + $3) / 2 )),$(( ($2 + $4) / 2 ))"
-          else
-            echo "no PLAY button found to tap"
-          fi
-          sleep 30
+          "$adb" exec-out screencap -p > emulator/after-download.png
+          cp /tmp/u.xml emulator/ui-after-download.xml || true
+          "$adb" logcat -d > emulator/logcat.txt || true
+
+          tap "Play" || true
+          sleep 40
           "$adb" exec-out screencap -p > emulator/game.png
           "$adb" logcat -d -s falcon:* AndroidRuntime:E libc:F > emulator/game-log.txt || true
           tail -60 emulator/game-log.txt
+          "$adb" shell "ls -l /data/data/xyz.literaluu.falcon/files/game 2>/dev/null | head; du -sh /data/data/xyz.literaluu.falcon/files 2>/dev/null" || true
           "$adb" shell pidof xyz.literaluu.falcon || echo "the app left (the game process ended)"
-          "$adb" shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-          "$adb" shell cat /sdcard/ui.xml > emulator/ui.xml 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()

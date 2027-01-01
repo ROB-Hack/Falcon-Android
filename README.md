@@ -35,27 +35,52 @@ published.
 ## The offline build (what this fork changes)
 
 Upstream's Android app is a licensed client: it signs in to Microsoft, checks that the account owns Minecraft:
-Java Edition, downloads the game's assets, and the client checks again. This fork starts without any account:
+Java Edition, downloads the game's assets, and the client checks again. This fork starts with **no account at
+all**, the way Starling and PojavLauncher do it: it fetches the vanilla client files from Mojang's public
+download endpoints itself, unpacks the assets out of the client jar, and starts the client offline with a local
+name.
 
 - **`patches/0001-offline-build-without-ownership-check.patch`** — one hunk in `CMakeLists.txt`: the
-  `FALCON_REQUIRE_OWNERSHIP=1` define on `falcon_client` is now conditional, and the build passes
-  `-DFALCON_OFFLINE_BUILD=ON`. `src/main.cpp` is untouched: without that define it simply does not run the
-  check, which is the same "development build" path upstream documents.
+  `FALCON_REQUIRE_OWNERSHIP=1` define on `falcon_client` is now behind `if(NOT FALCON_OFFLINE_BUILD)`, and the
+  build passes `-DFALCON_OFFLINE_BUILD=ON`. `src/main.cpp` is untouched: without that define it never runs the
+  ownership check, which is upstream's own "development build" path.
 - **`overlay/android/AndroidManifest.xml`** — `OfflineActivity` is the app's entry point (upstream's
-  `LauncherActivity` stays in the APK but is no longer the launcher), and the app asks for
-  `MANAGE_EXTERNAL_STORAGE` so it can read a folder the player picks from shared storage.
-- **`overlay/android/java/xyz/literaluu/falcon/OfflineActivity.java`** — a small screen: "Choose Minecraft
-  folder" (a plain folder browser, because the native side needs a real path and a SAF document tree is not
-  one), a check of the eight files the title screen needs, then "Play". On the first Play it downloads
-  Falcon's own data tables (`falcon-data-26.3.zip`, about 2.4 MB, from upstream's release) into the app's
-  storage, and starts `GameActivity` with `--assets <picked folder> --data <tables> --username Player
-  --uuid <random>`. No token, no sign-in.
-- The workflow applies both before configuring; nothing else in upstream's tree is changed.
+  `LauncherActivity` stays in the APK, just not the launcher), plus `MANAGE_EXTERNAL_STORAGE` for the folder
+  picker.
+- **`overlay/android/java/xyz/literaluu/falcon/OfflineActivity.java`** — the first-run screen and the download.
 
-What it still needs: the game's own files on the phone, in a folder the app can read (the folder holding
-`assets/`, or `assets/` itself). The APK ships none of them and never will: Falcon reads a copy of the game
-the player has, exactly as upstream intends. Singleplayer only for now; multiplayer is untouched upstream
-code and still expects an account.
+### What it downloads, from where
+
+| | |
+|---|---|
+| `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` | Mojang's version manifest; the app takes the entry whose `id` is `26.4`, the version Falcon's client is made for (`launcher/src/app.hpp`). |
+| the `url` of that entry | The version JSON. Its `downloads.client` gives the client jar's address, SHA-1 and size. |
+| `https://piston-data.mojang.com/v1/objects/<sha1>/client.jar` | The vanilla client jar, **42.6 MB**. Checked against the SHA-1 in the version JSON. |
+| — | The game's assets are **unpacked out of that jar**: 11,995 entries under `assets/` (textures, language files, fonts, splashes) come to **about 6.3 MB** on disk. No asset-index download is needed for the title screen or a world. |
+| `https://github.com/itarqos5/Falcon/releases/download/v1.2.0/falcon-data-26.3.zip` | Falcon's own data tables, **2.4 MB** (registries, worldgen); no Mojang content in it. The singleplayer world cannot read without it. |
+
+Sounds and music are not downloaded: they live in Mojang's asset objects (about 485 MB) and the game runs
+without them, silently. Adding them later means walking the asset index's `objects` and fetching
+`https://resources.download.minecraft.net/<first two characters of the hash>/<hash>`.
+
+Where it is stored: `/data/data/xyz.literaluu.falcon/files/game/` (`client-26.4.jar`, `assets/minecraft/…`),
+`files/data/` for the tables, and the game's own folder under `files/.local/share/Falcon` (logs, worlds).
+Nothing is written outside the app's storage.
+
+Resuming on a weak connection: each file goes to `<name>.part` and is continued with an HTTP `Range` request
+from its current length, five attempts with a growing pause, and only renamed into place once the SHA-1
+matches. A half-downloaded jar therefore survives a dropped connection, a closed app or a dead battery. The
+screen says how many MB of how many it has.
+
+The folder picker stays as the second button ("Or choose a folder you already have"), for a copy of the game
+that is already on the phone: it checks the eight files the title screen needs and says which one is missing.
+
+The game is started with `--assets <folder> --data <tables> --username Player --uuid <random>`: no token, no
+sign-in. Singleplayer only for now; multiplayer is untouched upstream code and still expects an account.
+
+**Licence note.** Falcon itself ships no Mojang files, and this fork does not either: it downloads them from
+Mojang's own servers at run time, as the official launcher does. What may be done with those files is
+Minecraft's end-user licence, not Falcon's, and it is between the person running this build and Mojang.
 
 ## Licence
 
