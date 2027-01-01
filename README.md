@@ -73,7 +73,19 @@ matches. A half-downloaded jar therefore survives a dropped connection, a closed
 screen says how many MB of how many it has.
 
 The folder picker stays as the second button ("Or choose a folder you already have"), for a copy of the game
-that is already on the phone: it checks the eight files the title screen needs and says which one is missing.
+that is already on the phone — and it takes whatever level he picks, from a launcher's root down to its assets
+folder:
+
+- **A launcher's install** (`nuxlauncher/`, `.minecraft/`): `versions/<version>/<version>.jar` is found and the
+  `assets/` folder is unpacked out of the client jar into the app's storage. The version Falcon is made for
+  (`26.4`) is preferred; any other version's jar is used if that is all there is.
+- **A launcher's asset store** (`assets/objects/` + `assets/indexes/`, the hashed object store every launcher
+  keeps): the newest index is read, and each object is copied to a real assets tree by the name the index gives
+  it (`minecraft/textures/…`). Sounds are skipped, as in the download above.
+- **An already-unpacked tree** (`assets/minecraft/…`): used as it is.
+
+The search walks up to four folders above whatever he picked, so picking `.../assets` or a version folder also
+works, and the screen says which files were found or which one is missing.
 
 The game is started with `--assets <folder> --data <tables> --username Player --uuid <random>`: no token, no
 sign-in. Singleplayer only for now; multiplayer is untouched upstream code and still expects an account.

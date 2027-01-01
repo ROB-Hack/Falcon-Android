@@ -127,10 +127,10 @@ public final class OfflineActivity extends Activity {
 
         setContentView(column);
 
-        // For a scripted run (an emulator check): --es assets <folder> skips everything and uses that folder.
+        // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
-        if (fromIntent != null && !fromIntent.isEmpty() && check(new File(fromIntent)) == null) {
-            accept(new File(fromIntent));
+        if (fromIntent != null && !fromIntent.isEmpty()) {
+            useFolder(new File(fromIntent));
             return;
         }
 
@@ -230,6 +230,19 @@ public final class OfflineActivity extends Activity {
     }
 
     private String readAll(String url) throws IOException {
+        if (url.startsWith("file://")) {
+            File file = new File(Uri.parse(url).getPath());
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            InputStream in = new java.io.FileInputStream(file);
+            try {
+                byte[] buffer = new byte[65536];
+                int n;
+                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            } finally {
+                in.close();
+            }
+            return out.toString("UTF-8");
+        }
         HttpURLConnection c = open(url);
         try {
             InputStream in = c.getInputStream();
@@ -458,12 +471,176 @@ public final class OfflineActivity extends Activity {
     }
 
     private void choose(File dir) {
-        String problem = check(dir);
-        if (problem != null) {
-            status("Not usable: " + problem);
+        useFolder(dir);
+    }
+
+    /**
+     * A folder he picked, from any level: the launcher's root, its assets folder, a version folder, or an
+     * already-unpacked assets tree. The assets a launcher keeps are a hash store (objects/ + indexes/), which the
+     * client cannot read, so they are turned into a real assets tree in the app's own storage first.
+     */
+    private void useFolder(final File picked) {
+        if (busy) return;
+        if (check(picked) == null) {
+            accept(picked);  // already an unpacked tree
             return;
         }
-        accept(dir);
+        busy = true;
+        playButton.setEnabled(false);
+        status("Looking for the game's files in " + picked.getAbsolutePath() + " …");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                File found = null;
+                String problem = null;
+                try {
+                    found = resolveInstall(picked);
+                    if (found == null) {
+                        problem = "No game files found in " + picked.getAbsolutePath()
+                                + ". Pick the launcher's folder (the one with versions and assets inside it), or use the download button.";
+                    }
+                } catch (Exception e) {
+                    problem = e.toString();
+                }
+                final File root = found;
+                final String failure = problem;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        busy = false;
+                        if (root != null) {
+                            accept(root);
+                        } else {
+                            playButton.setEnabled(assets != null);
+                            status(failure);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** The assets folder to play from, or null when nothing usable was found. */
+    private File resolveInstall(File picked) throws Exception {
+        // Where to look: what he picked, and up to four folders above it (picking .../assets or a version folder).
+        List<File> roots = new ArrayList<File>();
+        File at = picked;
+        for (int i = 0; i < 5 && at != null; ++i) {
+            roots.add(at);
+            at = at.getParentFile();
+        }
+
+        File out = new File(getFilesDir(), "game/assets");
+        out.mkdirs();
+
+        // 1. A version jar anywhere in those roots: the client jar carries assets/ (textures, language, fonts).
+        for (File root : roots) {
+            File jar = findVersionJar(root);
+            if (jar != null) {
+                File marker = new File(getFilesDir(), "game/assets-" + jar.getName() + "-" + jar.length() + ".ok");
+                if (!marker.isFile() || check(out) != null) {
+                    status("Unpacking the game's assets from " + jar.getName() + " …");
+                    extractAssets(jar, out);
+                    marker.createNewFile();
+                }
+                if (check(out) == null) return out;
+            }
+        }
+
+        // 2. A launcher's asset store: assets/objects (hash names) + assets/indexes (name -> hash).
+        for (File root : roots) {
+            File store = findAssetStore(root);
+            if (store != null) {
+                status("Building the assets from the launcher's asset store …");
+                materialize(store, out);
+                if (check(out) == null) return out;
+            }
+        }
+
+        // 3. An already-unpacked tree (assets/minecraft/…) somewhere under what he picked.
+        File unpacked = findUnpacked(picked);
+        if (unpacked != null && check(unpacked) == null) return unpacked;
+        return null;
+    }
+
+    /** versions/<name>/<name>.jar (the vanilla client jar), preferring the version Falcon is made for. */
+    private File findVersionJar(File root) {
+        File versions = new File(root, "versions");
+        if (!versions.isDirectory()) return null;
+        File[] dirs = versions.listFiles();
+        if (dirs == null) return null;
+        Arrays.sort(dirs);
+        File best = null;
+        for (File dir : dirs) {
+            if (!dir.isDirectory()) continue;
+            File[] files = dir.listFiles();
+            if (files == null) continue;
+            for (File file : files) {
+                if (!file.getName().endsWith(".jar")) continue;
+                if (file.getName().startsWith(GAME_VERSION)) return file;
+                if (best == null) best = file;
+            }
+        }
+        return best;
+    }
+
+    /** The folder that holds objects/ and indexes/ (the launcher's assets folder, or what he picked). */
+    private File findAssetStore(File root) {
+        File[] candidates = {root, new File(root, "assets")};
+        for (File c : candidates) {
+            if (new File(c, "objects").isDirectory() && new File(c, "indexes").isDirectory()) return c;
+        }
+        return null;
+    }
+
+    private File findUnpacked(File root) {
+        File[] candidates = {root, new File(root, "assets"), new File(root, "minecraft")};
+        for (File c : candidates) {
+            if (resolve(c) != null) return c;
+        }
+        return null;
+    }
+
+    /**
+     * Turns an asset index plus its object store into a real assets tree: indexes/<id>.json maps a name such as
+     * minecraft/textures/gui/title/minecraft.png to the hash of an object in objects/<first two characters>/.
+     * Sounds are skipped (they are the bulk of it and the game runs without them).
+     */
+    private void materialize(File store, File out) throws Exception {
+        File indexes = new File(store, "indexes");
+        File[] indexFiles = indexes.listFiles();
+        if (indexFiles == null) throw new IOException("no asset index in " + indexes);
+        Arrays.sort(indexFiles);
+        // The newest index by file time: the one the launcher used last.
+        File index = indexFiles[0];
+        for (File f : indexFiles) if (f.lastModified() > index.lastModified()) index = f;
+        status("Reading the asset index " + index.getName() + " …");
+
+        String text = readAll("file://" + index.getAbsolutePath());
+        JSONObject objects = new JSONObject(text).getJSONObject("objects");
+        byte[] buffer = new byte[65536];
+        int copied = 0, missing = 0;
+        java.util.Iterator<String> names = objects.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (name.startsWith("minecraft/sounds/")) continue;  // (the game runs without them)
+            JSONObject object = objects.getJSONObject(name);
+            String hash = object.getString("hash");
+            File source = new File(new File(store, "objects/" + hash.substring(0, 2)), hash);
+            File target = new File(out, name);
+            if (!source.isFile()) { ++missing; continue; }
+            File parent = target.getParentFile();
+            if (parent != null) parent.mkdirs();
+            InputStream in = new java.io.FileInputStream(source);
+            FileOutputStream stream = new FileOutputStream(target);
+            try {
+                int n;
+                while ((n = in.read(buffer)) > 0) stream.write(buffer, 0, n);
+            } finally {
+                in.close();
+                stream.close();
+            }
+            if (++copied % 500 == 0) status("Building the assets… " + copied + " files");
+        }
+        if (missing > 0) status("Building the assets… done (" + copied + " files, " + missing + " not in the object store)");
     }
 
     /** Null when this folder (or the assets folder inside it) has what the title screen needs. */
