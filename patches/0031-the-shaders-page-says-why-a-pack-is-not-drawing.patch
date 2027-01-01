@@ -1,0 +1,119 @@
+From 132c3bf6f39c5a7955e04d838b6339c6b21e5468 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:55:25 +0200
+Subject: [PATCH] 0031-the-shaders-page-says-why-a-pack-is-not-drawing
+
+---
+ include/falcon/game/screen_services.hpp |  3 +++
+ src/client.cpp                          |  9 +++++++++
+ src/game/options_video_screens.cpp      | 13 +++++++++++--
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/include/falcon/game/screen_services.hpp b/include/falcon/game/screen_services.hpp
+index 9768efa..dc3af10 100644
+--- a/include/falcon/game/screen_services.hpp
++++ b/include/falcon/game/screen_services.hpp
+@@ -72,6 +72,9 @@ struct ScreenServices {
+     // Whether the chosen pack is actually drawing the world now (false when none is chosen, when it failed,
+     // or when the renderer cannot run packs at all, as on Vulkan).
+     std::function<bool()> shaderActive;
++    // What became of the chosen pack at the last attempt, in one sentence ("loaded", "no pack called x", "the pack has no
++    // programs this renderer can run"): the Shaders page says it when the pack is not drawing, instead of guessing.
++    std::function<std::string()> shaderOutcome;
+     // The on-screen controls, where there is a touch screen (null on a computer): Options then has HUD Settings.
+     class TouchControls* touch = nullptr;
+     // Falcon's own mods: the .wasm files of <game dir>/mods, sandboxed (mods/wasm/mod_host.hpp). Their HUDs, keys and events run beside the VM mods', and what they
+diff --git a/src/client.cpp b/src/client.cpp
+index b841931..8625bcf 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -776,6 +776,8 @@ int Client::run() {
+     // True while the Direct3D 9 translator works on the selected pack: the pipeline that was on stays
+     // on (the old pack, or none) until the translation is done, then applyShaderPack runs again.
+     bool shaderApplyPending = false;
++    // What the last attempt at the chosen pack came to, for the Shaders page (see ScreenServices::shaderOutcome).
++    std::string shaderOutcome = "no attempt has been made yet";
+     const auto applyShaderPack = [&] {
+         const std::string& id = gameOptions.shaderPack;
+         // (until a pack that names its own block ids is loaded: every block is 0)
+@@ -784,6 +786,7 @@ int Client::run() {
+         if (id.empty()) {
+             shaderTranslationCancel();
+             shaderPipeline.clear();
++            shaderOutcome = "no pack is chosen";
+             return;
+         }
+         // The Vulkan renderer takes only its own ahead-of-time shaders (see src/vulkan/shader_registry.hpp):
+@@ -791,6 +794,7 @@ int Client::run() {
+         if (!gfxCaps().shaderPacks) {
+             shaderTranslationCancel();
+             shaderPipeline.clear();
++            shaderOutcome = "this graphics API cannot run packs";
+             falcon::log::line("shaders: '%s' needs the OpenGL 3.3 renderer; this graphics API cannot run it\n", id.c_str());
+             return;
+         }
+@@ -798,6 +802,7 @@ int Client::run() {
+         if (pack == nullptr) {
+             shaderTranslationCancel();
+             shaderPipeline.clear();
++            shaderOutcome = "there is no pack called " + id;
+             falcon::log::line("shaders: no pack called '%s'\n", id.c_str());
+             return;
+         }
+@@ -835,14 +840,17 @@ int Client::run() {
+                 shaderPipeline.setIrisComputedValues(readIrisComputedValues(shaderPacks, *pack));
+                 installIrisBlockIds(readIrisBlockIds(shaderPacks, *pack));
+                 if (!error.empty()) falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());
++                shaderOutcome = "loaded" + (error.empty() ? std::string() : " (with a warning: " + error + ")");
+                 return;
+             }
+             falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());
++            shaderOutcome = error.empty() ? std::string("its programs did not load") : error;
+         }
+         // Fall back to Falcon native
+         shaderTranslationCancel();
+         if (!pack->native) {
+             shaderPipeline.clear();
++            shaderOutcome = "it is neither a Falcon pack nor an Iris pack this build can read";
+             falcon::log::line("shaders: no usable pack called '%s'\n", id.c_str());
+             return;
+         }
+@@ -875,6 +883,7 @@ int Client::run() {
+     services.shadersChanged = applyShaderPack;
+     services.shaderError = [&shaderPipeline] { return shaderPipeline.error(); };
+     services.shaderActive = [&shaderPipeline] { return shaderPipeline.active(); };
++    services.shaderOutcome = [&shaderOutcome] { return shaderOutcome; };
+     if (modHost && !modHost->mods().empty()) {
+         jvm::HostState hostState;  // (what the mods may ask the client before a world is open: the language and the font)
+         hostState.textWidth = [&font](const std::string& text) { return font.width(text); };
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index a1a5d25..482e9fd 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -884,7 +884,10 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
+     // A pack can compile and still not draw (the Vulkan renderer has no packs; a pack with no usable
+     // passes is cleared): say that instead of claiming it shapes the world.
+     if (services_.shaderActive != nullptr && !services_.shaderActive()) {
+-        shaderNote_ = name + " is not drawing the world (this renderer cannot run it).";
++        // Why it is not drawing, not just that it is not: the pipeline knows what became of the pack (loaded with a warning,
++        // refused by this graphics API, or its programs did not build), and that sentence is what the page shows.
++        const std::string why = services_.shaderOutcome != nullptr ? services_.shaderOutcome() : std::string();
++        shaderNote_ = name + " is not drawing the world" + (why.empty() ? std::string(".") : ": " + why + ".");
+         return;
+     }
+     shaderNote_ = name + " is now shaping the world.";
+@@ -1190,7 +1193,13 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+         noteY += 11;
+     }
+     if (!shaderNote_.empty() && (!translation.busy || noteY + 10 <= l.tipY + 40)) {
+-        g.text(ellipsize(font(), shaderNote_, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(noteY), 0xFFD0C48Au);
++        // Wrapped, not cut: the note is the one place that says why a pack is not drawing, and a sentence that ends in "this
++        // renderer cannot..." on the screen edge tells nobody anything.
++        for (const std::string& line : wrapText(font(), shaderNote_, l.tipWidth)) {
++            if (noteY > l.tipY + 40) break;
++            g.text(line, static_cast<float>(l.tipX), static_cast<float>(noteY), 0xFFD0C48Au);
++            noteY += 10;
++        }
+     }
+ }
+ 
