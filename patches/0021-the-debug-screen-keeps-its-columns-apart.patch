@@ -1,0 +1,53 @@
+diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
+index 1c979d2..dcd7ef3 100644
+--- a/src/game/game_session_f3.cpp
++++ b/src/game/game_session_f3.cpp
+@@ -122,7 +122,7 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+     const auto describeBlock = [&](const char* title, int x, int y, int z, const char* group) {
+         const std::string state = registry_->describe(renderer_.level().block(x, y, z));  // "oak_log[axis=y]"
+         const std::size_t open = state.find('[');
+-        out.group(group, format("§n%s: %d, %d, %d", title, x, y, z));
++        out.group(group, format("%s: %d, %d, %d", title, x, y, z));  // (no "§n": the overlay's font has no formatting codes, it drew the two characters)
+         out.group(group, "minecraft:" + state.substr(0, open));
+         for (std::size_t at = open == std::string::npos ? state.size() : open + 1; at < state.size();) {
+             std::size_t end = state.find_first_of(",]", at);
+@@ -215,7 +215,7 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+             }
+         } else if (id == "looking_at_entity") {
+             if (const Mob* mob = lookedAtMob(); mob != nullptr && !reduced) {
+-                out.group("looking_at_entity", "§nTargeted Entity");
++                out.group("looking_at_entity", "Targeted Entity");  // (no "§n": see above)
+                 out.group("looking_at_entity", std::string("minecraft:") + mob->species->id);
+             }
+         } else if (id == "memory") {
+@@ -303,15 +303,28 @@ void GameSession::drawDebugScreen(GuiGraphics& g, int guiWidth, int guiHeight) {
+         refreshSystemLines();
+         std::vector<std::string> left, right;
+         debugColumns(left, right);
++        // A phone's screen is narrow: a long left line (a block's tag list is one) would run under the right column, so a left
++        // line is cut with an ellipsis where the right column begins. The columns never overlap, whatever the GUI scale.
++        int rightStart = guiWidth;
++        for (const std::string& line : right) {
++            if (line.empty()) continue;
++            rightStart = std::min(rightStart, guiWidth - 2 - g.textWidth(line));
++        }
++        const int leftRoom = std::max(24, rightStart - 6);
+         for (const bool onLeft : {true, false}) {
+             const std::vector<std::string>& column = onLeft ? left : right;
+             for (std::size_t i = 0; i < column.size(); ++i) {
+                 if (column[i].empty()) continue;
+-                const int width = g.textWidth(column[i]);
++                std::string shown = column[i];
++                if (onLeft && g.textWidth(shown) > leftRoom) {
++                    while (!shown.empty() && g.textWidth(shown + "...") > leftRoom) shown.pop_back();
++                    shown += "...";
++                }
++                const int width = g.textWidth(shown);
+                 const int x = onLeft ? 2 : guiWidth - 2 - width;
+                 const int y = 2 + kLine * static_cast<int>(i);
+                 g.fill(x - 1, y - 1, x + width + 1, y + kLine - 1, kPanel);
+-                g.text(column[i], static_cast<float>(x), static_cast<float>(y), kPanelText, false);
++                g.text(shown, static_cast<float>(x), static_cast<float>(y), kPanelText, false);
+             }
+         }
+     }
