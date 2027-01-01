@@ -41,7 +41,19 @@
  // What the phone's Vulkan offers, in one line: whether an instance could be made at all and what devices it lists. Zink can do
  // nothing without this, so when the desktop context cannot be made this sentence is the answer to "why".
  std::string vulkanSummary() {
-@@ -138,11 +162,22 @@
+@@ -98,6 +122,11 @@
+ #endif
+ }
+ 
++#ifndef FALCON_ZINK
++// The ordinary phone build has no Zink to report on: the dialog still asks, so it gets an empty answer.
++std::string graphicsDiagnostics() { return {}; }
++#endif
++
+ MesaEgl& mesaEgl() {
+     static MesaEgl api = [] {
+         MesaEgl e;
+@@ -138,11 +167,22 @@
          e.querySurface = reinterpret_cast<PFNEGLQUERYSURFACEPROC>(load("eglQuerySurface"));
          e.getProcAddress = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(load("eglGetProcAddress"));
          e.getError = reinterpret_cast<PFNEGLGETERRORPROC>(load("eglGetError"));
@@ -64,7 +76,7 @@
  }  // namespace
  
  #define eglGetDisplay mesaEgl().getDisplay
-@@ -408,6 +443,7 @@
+@@ -408,6 +448,7 @@
  #ifdef FALCON_ZINK
      if (desktopGl) {
          // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
@@ -72,7 +84,7 @@
          for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 5}, std::pair{4, 3}, std::pair{3, 3}}) {
              const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, major, EGL_CONTEXT_MINOR_VERSION_KHR, minor,
                                           EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE};
-@@ -415,6 +451,11 @@
+@@ -415,6 +456,11 @@
              if (s.context != EGL_NO_CONTEXT) break;
          }
          if (s.context == EGL_NO_CONTEXT) {
