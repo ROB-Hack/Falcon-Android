@@ -563,15 +563,18 @@ final class LauncherView extends View {
             paint.setColor(kPanel3);
             canvas.drawRect(left, top, left + blockW + 1, top + dp(2), paint);
         }
-        // one bright square, upper right, and a few small ones drifting above the ridge
-        paint.setColor(kBrand);
-        final float sq = dp(26);
-        canvas.drawRect((wide ? w : contentRight) - sq - dp(30), navTop + dp(56), (wide ? w : contentRight) - dp(30), navTop + dp(56) + sq, paint);
-        paint.setColor(kPanel3);
-        for (int i = 0; i < 5; ++i) {
-            final float x = contentX + contentW * (0.42f + 0.11f * i);
-            final float y = navTop + dp(40) + ((i * 23) % 70);
-            canvas.drawRect(x, y, x + dp(4), y + dp(4), paint);
+        // one bright square, upper right, and a few small ones drifting above the ridge. Not on the Rendering mode page: there
+        // the cards cover that corner, and a bright square behind them reads as part of a card, hanging off its edge.
+        if (page != PAGE_RENDER) {
+            paint.setColor(kBrand);
+            final float sq = dp(26);
+            canvas.drawRect((wide ? w : contentRight) - sq - dp(30), navTop + dp(56), (wide ? w : contentRight) - dp(30), navTop + dp(56) + sq, paint);
+            paint.setColor(kPanel3);
+            for (int i = 0; i < 5; ++i) {
+                final float x = contentX + contentW * (0.42f + 0.11f * i);
+                final float y = navTop + dp(40) + ((i * 23) % 70);
+                canvas.drawRect(x, y, x + dp(4), y + dp(4), paint);
+            }
         }
     }
 
