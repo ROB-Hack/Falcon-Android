@@ -229,7 +229,6 @@ final class LauncherView extends View {
     int page() { return page; }
     void setPage(int next) {
         if (next == page) return;
-        if (page == PAGE_SETTINGS) restorePageState();
         pageFrom = page;
         page = next;
         settingsOpen = page == PAGE_SETTINGS;
@@ -272,7 +271,7 @@ final class LauncherView extends View {
     }
 
     private void closeSettings() {
-        restorePageState();
+        settingsOpen = false;
         page = PAGE_PLAY;
         pageFrom = PAGE_SETTINGS;
         pageStart = SystemClock.uptimeMillis();

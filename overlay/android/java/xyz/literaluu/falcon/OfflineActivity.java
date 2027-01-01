@@ -105,6 +105,7 @@ public final class OfflineActivity extends Activity {
                 if (page == 3) openSettings();
                 else if (page == 1) refreshFiles();
                 else if (page == 2) view.setShaderStatus(shaderNote());
+                else if (page == 0) renderCurrent();
             }
         });
         setContentView(view);
@@ -379,6 +380,15 @@ public final class OfflineActivity extends Activity {
             if (!temp.renameTo(file)) throw new IOException("could not put the options file in place");
         } catch (Exception e) {
             view.showError("Settings", "That did not save.", "What happened", plainReason(e), "Try again", "Close");
+        }
+    }
+
+    /** Puts the Play page back to what the phone is actually doing, instead of words saved from an earlier moment. */
+    private void renderCurrent() {
+        if (busy) {
+            view.showWorking(stageState, stageText, progressLabel, progressDetail, fraction);
+        } else if (assets != null) {
+            accept(assets);
         }
     }
 
