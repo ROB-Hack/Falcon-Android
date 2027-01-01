@@ -1197,7 +1197,6 @@ public final class OfflineActivity extends Activity {
         final String files = check(assetsDir()) == null ? "downloaded · " + GAME_VERSION : "not downloaded yet";
         final String sounds = soundsReady(false) ? (soundsReady(true) ? "music and discs included" : "downloaded, music and discs can be added") : "not downloaded yet";
         final String[] rows = {
-                "Version", GAME_VERSION,
                 "Game files", files,
                 "Sound effects", sounds,
                 "World data", worldDataReady() ? "ready" : "unpacks on Play",
@@ -1232,7 +1231,7 @@ public final class OfflineActivity extends Activity {
     private String shaderNote() {
         return getPackageName().endsWith(".zink")
                 ? "This test build asks the phone for desktop OpenGL through Zink. If the graphics driver takes it, Iris and OptiFine packs run; if it does not, the game falls back to the phone's own OpenGL ES."
-                : "Shader packs need desktop OpenGL. The phone's own OpenGL ES cannot run Iris or OptiFine packs, which is what the separate Zink test build is for.";
+                : "Shader packs need desktop OpenGL, and this phone offers OpenGL ES only. Iris and OptiFine packs cannot run here; the folder is still there for the day that changes.";
     }
 
     private void accept(File dir) {

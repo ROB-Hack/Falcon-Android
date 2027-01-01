@@ -584,7 +584,7 @@ final class LauncherView extends View {
         final float actionsH = dp(6) + dp(46) + dp(4) + dp(30);
         final float room = Math.max(dp(60), navBarTop - dp(8) - y - actionsH);
         final int count = Math.max(1, fileRows.length - (folder.isEmpty() ? 0 : 1));
-        final float rowH = Math.max(dp(26), Math.min(dp(40), room / count));
+        final float rowH = Math.max(dp(32), Math.min(dp(42), room / count));
         y = drawRows(canvas, y, fileRows, rowH, navBarTop - dp(8) - actionsH);
 
         final float gap = dp(8);
@@ -604,8 +604,9 @@ final class LauncherView extends View {
         drawHeading(canvas, "SHADERS", "Shader packs", start);
         float y = start + dp(2) + dp(10) + dp(LABEL) + dp(14) + dp((HEADLINE - 6) * 1.18f) + dp(14);
 
+        final java.util.List<String> note = wrap(shaderState, DETAIL, sans, 0f, mainW - dp(32));
+        final float cardH = dp(40) + note.size() * dp(DETAIL * 1.5f) + dp(10);
         paint.setColor(PANEL);
-        final float cardH = dp(66);
         canvas.drawRect(mainX, y, mainRight, y + cardH, paint);
         stroke.setColor(desktopGl ? RED : LINE2);
         canvas.drawRect(mainX, y, mainRight, y + cardH, stroke);
@@ -614,11 +615,11 @@ final class LauncherView extends View {
         text(canvas, desktopGl ? "DESKTOP GL AVAILABLE" : "NOT AVAILABLE HERE", mainX + dp(32), y + dp(24), LABEL + 1,
                 desktopGl ? RED_HI : MUTED, mono, 0.18f);
         float noteY = y + dp(40);
-        for (String line : wrap(shaderState, DETAIL, sans, 0f, mainW - dp(32))) {
+        for (String line : note) {
             text(canvas, line, mainX + dp(16), noteY + dp(DETAIL), DETAIL, MUTED, sans, 0f);
             noteY += dp(DETAIL * 1.5f);
         }
-        y += Math.max(cardH, noteY - y + dp(10)) + dp(12);
+        y += cardH + dp(12);
 
         final float buttonTop = Math.min(y, navBarTop - dp(8) - dp(52));
         shaderFolderRect.set(mainX, buttonTop, mainX + Math.min(mainW, dp(420)), buttonTop + dp(52));
