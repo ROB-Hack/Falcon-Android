@@ -1,0 +1,50 @@
+From e2d63e3408495f00a354ec58dd4b0cae2a404a43 Mon Sep 17 00:00:00 2001
+From: c <a@b>
+Date: Fri, 1 Jan 2027 23:56:11 +0200
+Subject: [PATCH] 0032-the-shaders-page-names-the-renderer-that-refused
+
+---
+ src/client.cpp                     | 3 +++
+ src/game/options_video_screens.cpp | 8 +++++++-
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/client.cpp b/src/client.cpp
+index 8625bcf..529f633 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -517,6 +517,9 @@ int Client::run() {
+     {
+         const std::string& apiNote = window.graphicsApiNote();
+         falcon::log::line("graphics API: %s%s%s\n", std::string(graphicsApiId(window.graphicsApi())).c_str(), apiNote.empty() ? "" : " - ", apiNote.c_str());
++        // (the same line the Shaders page prints: which renderer is running, and whether it says it can run packs)
++        falcon::log::line("shader packs: this renderer is %s, packs allowed: %s\n", std::string(graphicsApiId(gfxActiveApi())).c_str(),
++                          gfxCaps().shaderPacks ? "yes" : "no");
+     }
+     {
+         // (the prefix names the OpenGL path only: Vulkan and Direct3D draw through their own backends)
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 482e9fd..8f914da 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -887,7 +887,8 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
+         // Why it is not drawing, not just that it is not: the pipeline knows what became of the pack (loaded with a warning,
+         // refused by this graphics API, or its programs did not build), and that sentence is what the page shows.
+         const std::string why = services_.shaderOutcome != nullptr ? services_.shaderOutcome() : std::string();
+-        shaderNote_ = name + " is not drawing the world" + (why.empty() ? std::string(".") : ": " + why + ".");
++        shaderNote_ = name + " is not drawing the world" + (why.empty() ? std::string(".") : ": " + why + ".") +
++                      " [renderer: " + std::string(graphicsApiId(gfxActiveApi())) + ", packs allowed: " + (gfxCaps().shaderPacks ? "yes" : "no") + "]";
+         return;
+     }
+     shaderNote_ = name + " is now shaping the world.";
+@@ -963,6 +964,11 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+             g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
+             y += 12;
+         }
++        // Which renderer this page is asking, and what it said about packs: the value on the row is the pending choice, not the
++        // running renderer, and the two disagree until a restart. One line settles which of them refused.
++        const std::string state = std::string("renderer: ") + std::string(graphicsApiId(gfxActiveApi())) + ", packs allowed: " +
++                                  (gfxCaps().shaderPacks ? "yes" : "no");
++        g.text(state, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(state)) / 2)), static_cast<float>(y + 6), 0xFF909090u);
+         return;
+     }
+ 
