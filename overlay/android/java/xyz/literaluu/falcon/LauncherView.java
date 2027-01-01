@@ -17,13 +17,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The launcher's one screen: Falcon's own colours and rules (black, hairlines, one red, square corners, every figure in a
- * monospace face) laid out for a phone - one column, sized in dp from the viewport, paragraphs wrapped inside it, targets at
- * least 48dp tall - and alive: a press answers at once, a state change slides and fades in, a download's bar eases to its
- * value and sweeps when the value is not known yet, and the two capability rows open when they are touched.
+ * The launcher's surface, drawn flat in Falcon's own colours: black, hairlines, one red, square corners, figures in a
+ * monospace face (upstream's site palette: bg #08090b, line #1e2025 / #2c2e35, text #ededed / #a3a6ae / #6f737c, red
+ * #f0392f, red-hi #ff5a50, ink #0a0a0a, radius 0).
  *
- * Every animation here runs only while this view is on screen (the launcher's own process, before the game starts): the
- * view asks for another frame only while something is moving, so nothing of it can cost a frame in the world.
+ * It owns the screen instead of sitting in a corner of it. A phone held sideways gets two zones: a rail with the
+ * identity, the player and the two status rows, and an action zone where the state, the headline and the buttons are -
+ * type sized from the height of the screen, not from a design's pixels. A phone held upright gets the same pieces in
+ * one column. Everything moves only while the launcher is on screen: press states, a state that slides in, a bar that
+ * eases to its value, a slow pulse under PLAY.
  */
 final class LauncherView extends View {
     interface Actions {
@@ -35,12 +37,11 @@ final class LauncherView extends View {
         void onSettingsChanged(String key, int value);  // "lods" 0/1, "distance" chunks, "real" chunks
     }
 
-    static final int EMPTY = 0;      // nothing to play yet
-    static final int WORKING = 1;    // downloading or unpacking
+    static final int EMPTY = 0;
+    static final int WORKING = 1;
     static final int READY = 2;
     static final int ERROR = 3;
 
-    // The palette, from the site.
     private static final int BG = 0xFF08090B;
     private static final int PANEL = 0xFF0E0F12;
     private static final int LINE = 0xFF1E2025;
@@ -54,9 +55,9 @@ final class LauncherView extends View {
 
     private static final String[] MENU = {"Settings", "Choose a folder", "Download the game files", "Add music and discs", "Close"};
 
-    // Type sizes in dp, before the fit scale: a phone's sizes, not a desktop page's.
-    private static final float HEADLINE = 26f, NOTE = 14f, DETAIL = 12f, LABEL = 10f, BUTTON = 16f, LINK = 13f, FOOTER = 10f;
-    private static final float GAP_HEADER = 18f, GAP_BLOCK = 18f, GAP_BUTTON = 14f;
+    // Type in dp at scale 1, which is a 380dp-tall screen: the scale follows the height, so a short screen shrinks the
+    // whole composition instead of squeezing one column and leaving the rest empty.
+    private static final float HEADLINE = 34f, NOTE = 15f, DETAIL = 12f, LABEL = 10f, BUTTON = 17f, LINK = 14f, FOOTER = 10f;
 
     private static final long TRANSITION_MS = 240, PRESS_MS = 110;
 
@@ -76,7 +77,7 @@ final class LauncherView extends View {
     private String[] rail = {"PLAYER Player", "FILES none yet", "SOURCE -"};
     private String progressLabel = "";
     private String progressDetail = "";
-    private float progress = -1f;  // <0: no number to show
+    private float progress = -1f;
     private String errorTitle = "";
     private String errorBody = "";
     private String primary = "Download the game files";
@@ -84,33 +85,26 @@ final class LauncherView extends View {
     private boolean menuOpen;
     private boolean busy;
     private boolean soundsReadyHint = true;
-    private boolean desktopGl;  // (the test build presents desktop OpenGL through Zink: shader packs are possible there)
-    private int openRow = -1;   // which capability row is open, -1 for none
+    private boolean desktopGl;
     private boolean settingsOpen;
     private int modeBeforeSettings = EMPTY;
     private boolean lodsOn = true;
     private int lodDistance = 64;
     private int lodReal;
-    private final List<RectF> settingRects = new ArrayList<RectF>();
     private Actions actions;
 
-    // Animation state: all of it is read from the clock at draw time, so a frame that does not move draws nothing new.
+    // animation
     private long transitionStart = -100000L;
     private long pressStart = -100000L;
-    private long pulseStart = -100000L;
     private int pressedId;
     private float shownProgress = -1f;
-    private long progressStamp;
-    private boolean animating;
-
-    // Laid out on every draw: the column, the scale, the blocks and the hit rectangles.
-    private float scale = 1f;
-    private float columnX, columnW, columnRight;
-    private float contentBottom, footerTop;
-    private float contentOffset;   // the block sits in the middle of the space it has, not jammed under the header
     private float enterAmount = 1f;
-    private float contentAlpha = 1f;
-    private float contentLift;
+
+    // geometry
+    private boolean wide;
+    private float scale = 1f;
+    private float railW, mainX, mainW, mainRight;
+    private float contentAlpha = 1f, contentLift;
     private final RectF playRect = new RectF();
     private final RectF menuRect = new RectF();
     private final RectF primaryRect = new RectF();
@@ -119,6 +113,7 @@ final class LauncherView extends View {
     private final RectF shaderRowRect = new RectF();
     private final RectF playerRect = new RectF();
     private final List<RectF> menuItems = new ArrayList<RectF>();
+    private final List<RectF> settingRects = new ArrayList<RectF>();
     private final List<String> headlineLines = new ArrayList<String>();
     private final List<String> noteLines = new ArrayList<String>();
     private final List<String> errorLines = new ArrayList<String>();
@@ -187,7 +182,6 @@ final class LauncherView extends View {
         invalidate();
     }
 
-    /** A new state slides in: the block fades and rises a little, and the old picture is gone at once (no half-states). */
     private void enter(int newMode, String newState, String newHeadline) {
         if (newMode != mode) transitionStart = SystemClock.uptimeMillis();
         mode = newMode;
@@ -196,28 +190,18 @@ final class LauncherView extends View {
     }
 
     private void setProgress(float fraction) {
-        if (progress != fraction) progressStamp = SystemClock.uptimeMillis();
         progress = fraction;
         if (fraction < 0f) shownProgress = -1f;
     }
 
-    void setRail(String[] rail) {
-        this.rail = rail;
-        invalidate();
-    }
+    void setRail(String[] rail) { this.rail = rail; invalidate(); }
+    void setBusy(boolean busy) { this.busy = busy; invalidate(); }
+    void setCapabilities(boolean desktopGl) { this.desktopGl = desktopGl; invalidate(); }
+    void setMusicAvailable(boolean available) { soundsReadyHint = available; }
+    void setActions(Actions actions) { this.actions = actions; }
+    void toggleMenu() { menuOpen = !menuOpen; invalidate(); }
+    boolean menuOpen() { return menuOpen; }
 
-    void setBusy(boolean busy) {
-        this.busy = busy;
-        invalidate();
-    }
-
-    /** What this build can do, so the two rows tell the truth about it. */
-    void setCapabilities(boolean desktopGl) {
-        this.desktopGl = desktopGl;
-        invalidate();
-    }
-
-    /** The pre-game settings: the switches that change how the world is drawn, before it is opened. */
     void showSettings(String state, String headline, String note, boolean lodsOn, int lodDistance, int lodReal) {
         if (!settingsOpen) modeBeforeSettings = mode;
         settingsOpen = true;
@@ -240,28 +224,17 @@ final class LauncherView extends View {
         invalidate();
     }
 
-    private static final String[] LOD_DISTANCES = {"64", "96", "128", "192"};
-    private static final String[] LOD_REAL = {"off", "16", "32", "48", "64"};
+    private static final int[] LOD_DISTANCES = {64, 96, 128, 192};
+    private static final int[] LOD_REAL = {0, 16, 32, 48, 64};
 
-    private static int cycle(String[] values, int current) {
-        for (int i = 0; i < values.length; ++i) if (values[i].equals(String.valueOf(current))) return Integer.parseInt(values[(i + 1) % values.length]);
-        return Integer.parseInt(values[0]);
+    private static int cycle(int[] values, int current) {
+        for (int i = 0; i < values.length; ++i) if (values[i] == current) return values[(i + 1) % values.length];
+        return values[0];
     }
-
-    void toggleMenu() {
-        menuOpen = !menuOpen;
-        invalidate();
-    }
-
-    boolean menuOpen() { return menuOpen; }
-
-    void setMusicAvailable(boolean available) { soundsReadyHint = available; }
-
-    void setActions(Actions actions) { this.actions = actions; }
 
     // ---- the clock -----------------------------------------------------------------------------
 
-    private static float ease(float t) {  // (out-cubic: quick away, soft landing)
+    private static float ease(float t) {
         t = Math.max(0f, Math.min(1f, t));
         final float inv = 1f - t;
         return 1f - inv * inv * inv;
@@ -269,12 +242,11 @@ final class LauncherView extends View {
 
     private float since(long start, long span) { return Math.max(0f, Math.min(1f, (SystemClock.uptimeMillis() - start) / (float) span)); }
 
-    /** True while anything on the screen is still moving: only then is another frame asked for. */
     private boolean moving() {
         if (since(transitionStart, TRANSITION_MS) < 1f) return true;
         if (since(pressStart, PRESS_MS) < 1f) return true;
-        if (mode == WORKING) return true;                       // (the bar eases to its value, or sweeps while it is unknown)
-        if (mode == READY && since(pulseStart, 100000L) < 1f) return true;  // (the slow pulse under PLAY)
+        if (mode == WORKING && !settingsOpen) return true;
+        if (mode == READY && !settingsOpen) return true;  // (the slow pulse under PLAY)
         return false;
     }
 
@@ -285,98 +257,148 @@ final class LauncherView extends View {
         canvas.drawColor(BG);
         final int w = getWidth();
         final int h = getHeight();
-        scale = 1f;
         layout(w, h);
-        if (contentBottom > h && contentBottom > 0) {
-            scale = Math.max(0.62f, h / contentBottom);
-            layout(w, h);
-        }
         final float enter = ease(since(transitionStart, TRANSITION_MS));
         enterAmount = enter;
-        contentAlpha = 0.15f + 0.85f * enter;
-        contentLift = (1f - enter) * dp(10);
-        contentOffset = Math.max(0f, (h - contentBottom) * 0.42f);
+        contentAlpha = 0.2f + 0.8f * enter;
+        contentLift = (1f - enter) * dp(8);
         draw(canvas, w, h);
-        if (menuOpen) drawMenu(canvas, w, h);
-        animating = moving();
-        if (animating) postInvalidateOnAnimation();
+        if (menuOpen) drawMenu(canvas);
+        if (moving()) postInvalidateOnAnimation();
     }
 
     private void layout(int w, int h) {
-        final float margin = Math.min(dpRaw(18), w * 0.05f);
-        columnW = Math.min(w - 2 * margin, dp(600));
-        columnX = (w - columnW) / 2f;
-        columnRight = columnX + columnW;
+        wide = w >= h * 1.35f;
+        final float hDp = h / density;
+        scale = Math.max(0.72f, Math.min(1.15f, hDp / 380f));
+
+        final float margin = dpRaw(18);
+        if (wide) {
+            railW = Math.round(w * 0.36f);
+            mainX = railW + dpRaw(22);
+            mainRight = w - margin;
+            mainW = mainRight - mainX;
+        } else {
+            railW = 0;
+            mainX = margin;
+            mainRight = w - margin;
+            mainW = mainRight - mainX;
+        }
 
         headlineLines.clear();
-        headlineLines.addAll(wrap(headline, HEADLINE, sans, -0.01f, columnW));
+        headlineLines.addAll(wrap(headline, HEADLINE, sans, -0.01f, mainW));
         noteLines.clear();
-        noteLines.addAll(wrap(note, NOTE, sans, 0f, columnW));
+        noteLines.addAll(wrap(note, NOTE, sans, 0f, mainW));
         errorLines.clear();
-        if (!errorBody.isEmpty()) errorLines.addAll(wrap(errorBody, DETAIL + 1, sans, 0f, columnW - dp(14)));
+        if (!errorBody.isEmpty()) errorLines.addAll(wrap(errorBody, DETAIL + 1, sans, 0f, mainW - dp(14)));
         detailLines.clear();
-        if (!detail.isEmpty()) detailLines.addAll(wrap(detail, DETAIL, mono, 0.04f, columnW));
+        if (!detail.isEmpty()) detailLines.addAll(wrap(detail, DETAIL, mono, 0.04f, mainW));
         lodNoteLines.clear();
-        lodNoteLines.addAll(wrap(lodNote(), DETAIL, sans, 0f, columnW - dp(10)));
+        lodNoteLines.addAll(wrap(lodNote(), DETAIL, sans, 0f, mainW - dp(10)));
         shaderNoteLines.clear();
-        shaderNoteLines.addAll(wrap(shaderNote(), DETAIL, sans, 0f, columnW - dp(10)));
+        shaderNoteLines.addAll(wrap(shaderNote(), DETAIL, sans, 0f, mainW - dp(10)));
         footerLines.clear();
-        footerLines.addAll(wrap(footerText(), FOOTER, mono, 0.08f, columnW));
+        footerLines.addAll(wrap(footerText(), FOOTER, mono, 0.08f, wide ? railW - dpRaw(36) : mainW));
 
-        float y = dpRaw(14);
-        y += dp(40);                       // the header row
-        y += dp(10);
-        playerRect.set(columnX, y, columnRight, y + dp(52));
-        y += dp(52) + dp(GAP_HEADER);
-        y += dp(2) + dp(8);                // the red bar above the state
-        y += dp(LABEL) + dp(12);           // the state label
-        y += headlineLines.size() * dp(HEADLINE * 1.22f) + dp(GAP_BLOCK);
+        // the rail: identity at the top, the player under it, the status rows at the bottom
+        final float railLeft = dpRaw(18);
+        final float railRight = wide ? railW - dpRaw(18) : mainRight;
+        if (wide) {
+            playerRect.set(railLeft, h * 0.36f, railRight, h * 0.36f + dp(56));
+            final float rowsBottom = h - dpRaw(44);
+            shaderRowRect.set(railLeft, rowsBottom - dp(44), railRight, rowsBottom);
+            lodRowRect.set(railLeft, shaderRowRect.top - dp(44), railRight, shaderRowRect.top);
+            menuRect.set(mainRight - dp(58), dpRaw(16), mainRight, dpRaw(16) + dp(36));
+        } else {
+            playerRect.set(railLeft, dpRaw(16) + dp(46) + dp(8), railRight, dpRaw(16) + dp(46) + dp(8) + dp(56));
+            menuRect.set(mainRight - dp(58), dpRaw(16), mainRight, dpRaw(16) + dp(36));
+        }
+
+        // the action zone: its blocks, then the whole block is centred in the height it has
+        float y = 0f;
+        y += dp(2) + dp(10);                                     // the red bar and the state label
+        y += dp(LABEL) + dp(14);
+        y += headlineLines.size() * dp(HEADLINE * 1.16f) + dp(16);
 
         settingRects.clear();
         if (settingsOpen) {
             for (int i = 0; i < 5; ++i) {
-                settingRects.add(new RectF(columnX, y, columnRight, y + dp(46)));
+                settingRects.add(new RectF(mainX, y, mainRight, y + dp(46)));
                 y += dp(46);
             }
             y += dp(12);
-            primaryRect.set(columnX, y, columnRight, y + dp(52));
+            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
             y = primaryRect.bottom;
         } else if (mode == READY) {
-            playRect.set(columnX, y, columnRight, y + dp(58));
-            y = playRect.bottom + dp(GAP_BUTTON);
+            playRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(60));
+            y = playRect.bottom + dp(14);
             y += noteLines.size() * dp(NOTE * 1.45f);
             if (!detailLines.isEmpty()) y += dp(6) + detailLines.size() * dp(DETAIL * 1.45f);
         } else if (mode == WORKING) {
-            y += dp(2) + dp(26);           // the bar and its two labels
+            y += dp(2) + dp(28);
             y += noteLines.size() * dp(NOTE * 1.45f);
         } else {
             if (!errorBody.isEmpty()) {
-                y += dp(16) + errorLines.size() * dp((DETAIL + 1) * 1.45f) + dp(12);
+                y += dp(16) + errorLines.size() * dp((DETAIL + 1) * 1.45f) + dp(14);
             } else {
-                y += noteLines.size() * dp(NOTE * 1.45f) + dp(4);
+                y += noteLines.size() * dp(NOTE * 1.45f) + dp(6);
             }
-            primaryRect.set(columnX, y, columnRight, y + dp(54));
-            y = primaryRect.bottom + dp(6);
-            secondaryRect.set(columnX, y, columnRight, y + dp(48));
-            y = secondaryRect.bottom + dp(10);
+            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(56));
+            y = primaryRect.bottom + dp(4);
+            secondaryRect.set(mainX, y, mainRight, y + dp(48));
+            y = secondaryRect.bottom;
         }
+        final float blockHeight = y;
+        final float top = wide ? Math.max(dpRaw(24), (h - blockHeight) / 2f) : playerRect.bottom + dp(22);
+        final float shift = top;  // the action zone starts here
 
-        y += dp(8);
-        lodRowRect.set(columnX, y, columnRight, y + dp(46));
-        y = lodRowRect.bottom;
-        if (openRow == 0) y += lodNoteLines.size() * dp(DETAIL * 1.5f) + dp(10);
-        shaderRowRect.set(columnX, y, columnRight, y + dp(46));
-        y = shaderRowRect.bottom;
-        if (openRow == 1) y += shaderNoteLines.size() * dp(DETAIL * 1.5f) + dp(10);
-
-        footerTop = h - dpRaw(12) - footerLines.size() * dp(FOOTER * 1.5f);
-        contentBottom = y + footerLines.size() * dp(FOOTER * 1.5f) + dpRaw(34);
-        menuRect.set(columnRight - dp(58), dpRaw(14) + dp(4), columnRight, dpRaw(14) + dp(4) + dp(36));
+        // store the offset in the unused fields of the rects' owner: recompute the rectangles at the final place
+        layoutActionZone(shift);
     }
 
+    /** Places the action zone's rectangles for the block's final vertical position. */
+    private void layoutActionZone(float top) {
+        float y = top;
+        y += dp(2) + dp(10);
+        y += dp(LABEL) + dp(14);
+        y += headlineLines.size() * dp(HEADLINE * 1.16f) + dp(16);
+        actionTop = top;
+        settingRects.clear();
+        if (settingsOpen) {
+            for (int i = 0; i < 5; ++i) {
+                settingRects.add(new RectF(mainX, y, mainRight, y + dp(46)));
+                y += dp(46);
+            }
+            y += dp(12);
+            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(54));
+            y = primaryRect.bottom;
+        } else if (mode == READY) {
+            playRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(60));
+            y = playRect.bottom + dp(14);
+            y += noteLines.size() * dp(NOTE * 1.45f);
+            if (!detailLines.isEmpty()) y += dp(6) + detailLines.size() * dp(DETAIL * 1.45f);
+        } else if (mode == WORKING) {
+            y += dp(2) + dp(28);
+            y += noteLines.size() * dp(NOTE * 1.45f);
+        } else {
+            if (!errorBody.isEmpty()) {
+                y += dp(16) + errorLines.size() * dp((DETAIL + 1) * 1.45f) + dp(14);
+            } else {
+                y += noteLines.size() * dp(NOTE * 1.45f) + dp(6);
+            }
+            primaryRect.set(mainX, y, mainX + Math.min(mainW, dp(420)), y + dp(56));
+            y = primaryRect.bottom + dp(4);
+            secondaryRect.set(mainX, y, mainRight, y + dp(48));
+            y = secondaryRect.bottom;
+        }
+        actionBottom = y;
+    }
+
+    private float actionTop, actionBottom;
+
     private String lodNote() {
-        return "Distant terrain beyond the loaded chunks, drawn as simplified columns. On by default; the switch and its reach are "
-                + "in Video Settings > LODs. On a phone it is the cheap way to see far: it makes no chunks of its own.";
+        return "Distant terrain beyond the loaded chunks, drawn as simplified columns. On by default; the switch and its reach are in "
+                + "Video Settings > LODs. On a phone it is the cheap way to see far: it makes no chunks of its own.";
     }
 
     private String shaderNote() {
@@ -399,94 +421,39 @@ final class LauncherView extends View {
     // ---- drawing -------------------------------------------------------------------------------
 
     private void draw(Canvas canvas, int w, int h) {
-        drawHeader(canvas);
-        final int saved = canvas.save();
-        canvas.translate(0f, contentOffset);
-        drawPlayerRow(canvas);
-
-        // The changing block, in its own layer: a state that arrives fades and rises, and nothing of it is drawn twice.
-        final int layer = canvas.saveLayerAlpha(0, contentLift, w, h, (int) (255 * contentAlpha));
-        float y = dpRaw(14) + dp(40) + dp(10) + dp(52) + dp(GAP_HEADER);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(RED);
-        canvas.drawRect(columnX, y, columnX + dp(20) * Math.max(0.05f, enterAmount), y + dp(2), paint);
-        y += dp(2) + dp(8);
-        text(canvas, state.toUpperCase(), columnX, y + dp(LABEL), LABEL, DIM, mono, 0.24f);
-        y += dp(LABEL) + dp(12);
-        for (String line : headlineLines) {
-            text(canvas, line, columnX, y + dp(HEADLINE), HEADLINE, TEXT, sans, -0.01f);
-            y += dp(HEADLINE * 1.22f);
-        }
-        y += dp(GAP_BLOCK);
-
-        if (settingsOpen) {
-            drawSettingsRows(canvas);
-            y = primaryRect.bottom;
-        } else if (mode == READY) {
-            drawPlay(canvas);
-            y = playRect.bottom + dp(GAP_BUTTON);
-            for (String line : noteLines) {
-                text(canvas, line, columnX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
-                y += dp(NOTE * 1.45f);
-            }
-            if (!detailLines.isEmpty()) {
-                y += dp(6);
-                for (String line : detailLines) {
-                    text(canvas, line, columnX, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
-                    y += dp(DETAIL * 1.45f);
-                }
-            }
-        } else if (mode == WORKING) {
-            drawProgress(canvas, y);
-            y += dp(2) + dp(26);
-            for (String line : noteLines) {
-                text(canvas, line, columnX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
-                y += dp(NOTE * 1.45f);
-            }
+        if (wide) {
+            // the rail: a hairline, the identity, the player, the status rows, the version
+            stroke.setColor(LINE);
+            canvas.drawLine(railW, dpRaw(10), railW, h - dpRaw(10), stroke);
+            drawIdentity(canvas, dpRaw(18), dpRaw(16));
+            drawPlayerRow(canvas);
+            drawRow(canvas, lodRowRect, 0, "LODS", lodsOn ? "on" : "off", lodsOn);
+            drawRow(canvas, shaderRowRect, 1, "SHADERS", desktopGl ? "desktop GL (test)" : "not on this driver", desktopGl);
+            if (openRow == 0) drawRowNote(canvas, dpRaw(18), lodRowRect.bottom + dp(4), lodNoteLines);
+            if (openRow == 1) drawRowNote(canvas, dpRaw(18), shaderRowRect.bottom + dp(4), shaderNoteLines);
+            drawFooter(canvas, dpRaw(18), railW - dpRaw(36), h);
         } else {
-            if (!errorBody.isEmpty()) {
-                final float blockH = dp(16) + errorLines.size() * dp((DETAIL + 1) * 1.45f) + dp(12);
-                paint.setColor(RED);
-                canvas.drawRect(columnX, y, columnX + dp(2), y + blockH, paint);
-                text(canvas, errorTitle.toUpperCase(), columnX + dp(14), y + dp(12), LABEL, RED_HI, mono, 0.18f);
-                float lineY = y + dp(16);
-                for (String line : errorLines) {
-                    text(canvas, line, columnX + dp(14), lineY + dp(DETAIL + 1), DETAIL + 1, MUTED, sans, 0f);
-                    lineY += dp((DETAIL + 1) * 1.45f);
-                }
-                y += blockH;
-            } else {
-                for (String line : noteLines) {
-                    text(canvas, line, columnX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
-                    y += dp(NOTE * 1.45f);
-                }
-                y += dp(4);
-            }
-            drawButton(canvas, primaryRect, primary.toUpperCase(), pressedId == 3);
-            text(canvas, secondary, columnX, secondaryRect.centerY() + dp(5), LINK, MUTED, sans, 0f);
-            stroke.setColor(LINE2);
-            final float linkW = Math.min(columnW, measure(secondary, LINK, sans, 0f));
-            canvas.drawLine(columnX, secondaryRect.centerY() + dp(12), columnX + linkW, secondaryRect.centerY() + dp(12), stroke);
+            drawIdentity(canvas, mainX, dpRaw(16));
+            drawPlayerRow(canvas);
+            drawFooter(canvas, mainX, mainW, h);
         }
-        canvas.restore();
-
-        if (!settingsOpen) drawRows(canvas);
-        canvas.restoreToCount(saved);
-        drawFooter(canvas);
+        drawMenuButton(canvas);
+        drawActionZone(canvas);
     }
 
-    private void drawHeader(Canvas canvas) {
-        final float top = dpRaw(14);
-        float x = columnX;
+    private void drawIdentity(Canvas canvas, float x, float top) {
+        float cursor = x;
         if (mark != null) {
-            final float size = dp(34);
-            canvas.drawBitmap(mark, null, new RectF(x, top, x + size, top + size), paint);
-            x += size + dp(12);
+            final float size = dp(36);
+            canvas.drawBitmap(mark, null, new RectF(cursor, top, cursor + size, top + size), paint);
+            cursor += size + dp(12);
         }
-        text(canvas, "FALCON", x, top + dp(22), 20, TEXT, sansBold, 0.12f);
-        text(canvas, "MINECRAFT JAVA 26.4 · OFFLINE", x, top + dp(37), LABEL - 1, DIM, mono, 0.18f);
+        text(canvas, "FALCON", cursor, top + dp(23), 23, TEXT, sansBold, 0.12f);
+        text(canvas, "MINECRAFT JAVA 26.4 · OFFLINE", cursor, top + dp(39), LABEL - 1, DIM, mono, 0.18f);
+    }
 
-        menuRect.set(columnRight - dp(58), top + dp(4), columnRight, top + dp(4) + dp(36));
+    private void drawMenuButton(Canvas canvas) {
+        menuRect.set(mainRight - dp(58), dpRaw(16), mainRight, dpRaw(16) + dp(36));
         final boolean pressed = pressedId == 5;
         if (pressed) {
             paint.setColor(PANEL);
@@ -498,34 +465,97 @@ final class LauncherView extends View {
                 menuOpen || pressed || settingsOpen ? RED_HI : MUTED, mono, 0.18f);
     }
 
-    /** The player tile: who is playing, in this build's own words (offline, no account, no skin service). */
     private void drawPlayerRow(Canvas canvas) {
         final float top = playerRect.top;
-        final float size = dp(44);
-        final RectF tile = new RectF(columnX, top, columnX + size, top + size);
+        final float size = dp(46);
+        final RectF tile = new RectF(playerRect.left, top, playerRect.left + size, top + size);
         paint.setColor(PANEL);
         canvas.drawRect(tile, paint);
         stroke.setColor(LINE2);
         canvas.drawRect(tile, stroke);
-        // a flat head-and-shoulders, in the palette: no picture is fetched for it, so it cannot be a stranger's skin
         paint.setColor(DIM);
-        canvas.drawRect(tile.centerX() - dp(7), top + dp(8), tile.centerX() + dp(7), top + dp(22), paint);
-        canvas.drawRect(tile.centerX() - dp(11), top + dp(25), tile.centerX() + dp(11), top + dp(36), paint);
-        text(canvas, "Player", columnX + size + dp(12), top + dp(18), 15, TEXT, sansBold, 0f);
-        text(canvas, "offline · no account", columnX + size + dp(12), top + dp(34), DETAIL, DIM, mono, 0.04f);
-        stroke.setColor(LINE);
-        canvas.drawLine(columnX, playerRect.bottom + dp(6), columnRight, playerRect.bottom + dp(6), stroke);
+        canvas.drawRect(tile.centerX() - dp(7), top + dp(9), tile.centerX() + dp(7), top + dp(23), paint);
+        canvas.drawRect(tile.centerX() - dp(11), top + dp(26), tile.centerX() + dp(11), top + dp(37), paint);
+        text(canvas, "Player", playerRect.left + size + dp(12), top + dp(19), 16, TEXT, sansBold, 0f);
+        text(canvas, "offline · no account", playerRect.left + size + dp(12), top + dp(36), DETAIL, DIM, mono, 0.04f);
+    }
+
+    /** The action zone: state, headline, the body of the current state, and the buttons that answer it. */
+    private void drawActionZone(Canvas canvas) {
+        final int saved = canvas.saveLayerAlpha(mainX - dp(4), actionTop + contentLift, mainRight + dp(4), actionBottom + contentLift,
+                                                (int) (255 * contentAlpha));
+        float y = actionTop + contentLift;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(RED);
+        canvas.drawRect(mainX, y, mainX + dp(26) * Math.max(0.06f, enterAmount), y + dp(2), paint);
+        y += dp(2) + dp(10);
+        text(canvas, state.toUpperCase(), mainX, y + dp(LABEL), LABEL, DIM, mono, 0.26f);
+        y += dp(LABEL) + dp(14);
+        for (String line : headlineLines) {
+            text(canvas, line, mainX, y + dp(HEADLINE), HEADLINE, TEXT, sans, -0.01f);
+            y += dp(HEADLINE * 1.16f);
+        }
+        y += dp(16);
+
+        if (settingsOpen) {
+            drawSettingsRows(canvas);
+        } else if (mode == READY) {
+            drawPlay(canvas);
+            y = playRect.bottom + dp(14);
+            for (String line : noteLines) {
+                text(canvas, line, mainX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
+                y += dp(NOTE * 1.45f);
+            }
+            if (!detailLines.isEmpty()) {
+                y += dp(6);
+                for (String line : detailLines) {
+                    text(canvas, line, mainX, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
+                    y += dp(DETAIL * 1.45f);
+                }
+            }
+        } else if (mode == WORKING) {
+            drawProgress(canvas, y);
+            y += dp(2) + dp(28);
+            for (String line : noteLines) {
+                text(canvas, line, mainX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
+                y += dp(NOTE * 1.45f);
+            }
+        } else {
+            if (!errorBody.isEmpty()) {
+                final float blockH = dp(16) + errorLines.size() * dp((DETAIL + 1) * 1.45f) + dp(14);
+                paint.setColor(RED);
+                canvas.drawRect(mainX, y, mainX + dp(2), y + blockH, paint);
+                text(canvas, errorTitle.toUpperCase(), mainX + dp(14), y + dp(12), LABEL, RED_HI, mono, 0.18f);
+                float lineY = y + dp(16);
+                for (String line : errorLines) {
+                    text(canvas, line, mainX + dp(14), lineY + dp(DETAIL + 1), DETAIL + 1, MUTED, sans, 0f);
+                    lineY += dp((DETAIL + 1) * 1.45f);
+                }
+                y += blockH;
+            } else {
+                for (String line : noteLines) {
+                    text(canvas, line, mainX, y + dp(NOTE), NOTE, MUTED, sans, 0f);
+                    y += dp(NOTE * 1.45f);
+                }
+                y += dp(6);
+            }
+            drawButton(canvas, primaryRect, primary.toUpperCase(), pressedId == 3);
+            text(canvas, secondary, mainX, secondaryRect.centerY() + dp(5), LINK, MUTED, sans, 0f);
+            stroke.setColor(LINE2);
+            final float linkW = Math.min(mainW, measure(secondary, LINK, sans, 0f));
+            canvas.drawLine(mainX, secondaryRect.centerY() + dp(12), mainX + linkW, secondaryRect.centerY() + dp(12), stroke);
+        }
+        canvas.restoreToCount(saved);
     }
 
     private void drawPlay(Canvas canvas) {
         final boolean pressed = pressedId == 1;
         paint.setColor(busy ? LINE2 : (pressed ? RED_HI : RED));
         canvas.drawRect(playRect, paint);
-        triangle(canvas, playRect.left + dp(26), playRect.centerY(), dp(7), busy ? DIM : INK);
-        text(canvas, "PLAY", playRect.left + dp(48), playRect.centerY() + dp(6), BUTTON + 2, busy ? DIM : INK, sansBold, 0.16f);
-        // a slow red pulse along the bottom edge: the screen says it is ready without moving anything the eye must track
+        triangle(canvas, playRect.left + dp(28), playRect.centerY(), dp(8), busy ? DIM : INK);
+        text(canvas, "PLAY", playRect.left + dp(52), playRect.centerY() + dp(6), BUTTON + 3, busy ? DIM : INK, sansBold, 0.16f);
         final float t = (SystemClock.uptimeMillis() % 2600L) / 2600f;
-        final float w = playRect.width() * 0.35f;
+        final float w = playRect.width() * 0.32f;
         final float x = playRect.left + (playRect.width() + w) * t - w;
         canvas.save();
         canvas.clipRect(playRect.left, playRect.bottom - dp(2), playRect.right, playRect.bottom);
@@ -535,33 +565,31 @@ final class LauncherView extends View {
     }
 
     private void drawProgress(Canvas canvas, float y) {
-        // the value eases toward what the activity last said, so the bar never jumps
         if (progress >= 0f) {
             if (shownProgress < 0f) shownProgress = 0f;
             shownProgress += (progress - shownProgress) * 0.22f;
             if (Math.abs(progress - shownProgress) < 0.002f) shownProgress = progress;
         }
         paint.setColor(LINE2);
-        canvas.drawRect(columnX, y, columnRight, y + dp(2), paint);
+        canvas.drawRect(mainX, y, mainRight, y + dp(3), paint);
         if (shownProgress >= 0f) {
             paint.setColor(RED);
-            canvas.drawRect(columnX, y, columnX + columnW * Math.min(1f, shownProgress), y + dp(2), paint);
+            canvas.drawRect(mainX, y, mainX + mainW * Math.min(1f, shownProgress), y + dp(3), paint);
         } else {
-            // no number yet: a red segment sweeping the bar, so a slow first byte does not look like a freeze
             final float t = (SystemClock.uptimeMillis() % 1400L) / 1400f;
-            final float w = columnW * 0.28f;
-            final float x = columnX + (columnW + w) * t - w;
+            final float w = mainW * 0.28f;
+            final float x = mainX + (mainW + w) * t - w;
             canvas.save();
-            canvas.clipRect(columnX, y, columnRight, y + dp(2));
+            canvas.clipRect(mainX, y, mainRight, y + dp(3));
             paint.setColor(RED);
-            canvas.drawRect(x, y, x + w, y + dp(2), paint);
+            canvas.drawRect(x, y, x + w, y + dp(3));
             canvas.restore();
         }
-        y += dp(2) + dp(6);
-        text(canvas, progressLabel, columnX, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
+        y += dp(3) + dp(8);
+        text(canvas, progressLabel, mainX, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
         if (!progressDetail.isEmpty()) {
             final float width = measure(progressDetail, DETAIL, mono, 0.04f);
-            text(canvas, progressDetail, columnRight - width, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
+            text(canvas, progressDetail, mainRight - width, y + dp(DETAIL), DETAIL, DIM, mono, 0.04f);
         }
     }
 
@@ -569,15 +597,14 @@ final class LauncherView extends View {
         if (pressed) {
             paint.setColor(RED);
             canvas.drawRect(rect, paint);
-            text(canvas, label, rect.left + dp(18), rect.centerY() + dp(5), BUTTON - 1, INK, sansBold, 0.1f);
+            text(canvas, label, rect.left + dp(20), rect.centerY() + dp(5), BUTTON - 1, INK, sansBold, 0.1f);
         } else {
             stroke.setColor(busy ? LINE2 : RED);
             canvas.drawRect(rect, stroke);
-            text(canvas, label, rect.left + dp(18), rect.centerY() + dp(5), BUTTON - 1, busy ? DIM : RED_HI, sansBold, 0.1f);
+            text(canvas, label, rect.left + dp(20), rect.centerY() + dp(5), BUTTON - 1, busy ? DIM : RED_HI, sansBold, 0.1f);
         }
     }
 
-    /** The settings rows: each one a label, its value, and a switch or a cycle under the finger. */
     private void drawSettingsRows(Canvas canvas) {
         final String[] labels = {"PLAYER", "LODS", "LOD DISTANCE", "REAL TERRAIN", "SHADERS"};
         final String[] values = {
@@ -600,7 +627,7 @@ final class LauncherView extends View {
             text(canvas, labels[i], rect.left, rect.centerY() + dp(4), LABEL + 1, live[i] ? MUTED : DIM, mono, 0.2f);
             final float width = measure(values[i], DETAIL + 1, sans, 0f);
             text(canvas, values[i], rect.right - width, rect.centerY() + dp(4), DETAIL + 1, live[i] ? TEXT : DIM, sans, 0f);
-            if (i == 1) {  // the one real switch: a square, filled when it is on
+            if (i == 1) {
                 final float size = dp(16);
                 final RectF box = new RectF(rect.right - width - dp(14) - size, rect.centerY() - size / 2, rect.right - width - dp(14), rect.centerY() + size / 2);
                 if (lodsOn) {
@@ -613,20 +640,11 @@ final class LauncherView extends View {
             }
         }
         drawButton(canvas, primaryRect, "DONE", pressedId == 35);
-        final String footnote = "These are the game's own options, written to its options file before the world opens; Video Settings has the same switches.";
         float y = primaryRect.bottom + dp(10);
-        for (String line : wrap(footnote, DETAIL, sans, 0f, columnW)) {
-            text(canvas, line, columnX, y + dp(DETAIL), DETAIL, DIM, sans, 0f);
+        for (String line : wrap("These are the game's own options, written before the world opens; Video Settings has the same switches.", DETAIL, sans, 0f, mainW)) {
+            text(canvas, line, mainX, y + dp(DETAIL), DETAIL, DIM, sans, 0f);
             y += dp(DETAIL * 1.5f);
         }
-    }
-
-    /** The two rows that say what this build does with the world: LODs and shader packs. Touch one to read more. */
-    private void drawRows(Canvas canvas) {
-        drawRow(canvas, lodRowRect, 0, "LODS", "on · distant terrain", true);
-        drawRow(canvas, shaderRowRect, 1, "SHADERS", desktopGl ? "desktop GL (test build)" : "not on this driver", desktopGl);
-        if (openRow == 0) drawRowNote(canvas, lodRowRect.bottom + dp(6), lodNoteLines);
-        if (openRow == 1) drawRowNote(canvas, shaderRowRect.bottom + dp(6), shaderNoteLines);
     }
 
     private void drawRow(Canvas canvas, RectF rect, int id, String label, String value, boolean on) {
@@ -637,7 +655,6 @@ final class LauncherView extends View {
         }
         stroke.setColor(openRow == id || pressed ? RED : LINE);
         canvas.drawLine(rect.left, rect.bottom, rect.right, rect.bottom, stroke);
-        // the status dot: red when the feature is on, hollow when it is not
         final float cx = rect.left + dp(5), cy = rect.centerY();
         paint.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
         paint.setColor(on ? RED : DIM);
@@ -646,53 +663,50 @@ final class LauncherView extends View {
         text(canvas, label, rect.left + dp(16), rect.centerY() + dp(4), LABEL + 1, MUTED, mono, 0.2f);
         final float width = measure(value, DETAIL, sans, 0f);
         text(canvas, value, rect.right - dp(4) - width, rect.centerY() + dp(4), DETAIL, on ? TEXT : DIM, sans, 0f);
-        // the little chevron: it turns when the row opens
-        final float ax = rect.right - dp(4), ay = rect.centerY();
-        stroke.setColor(openRow == id ? RED : LINE2);
-        canvas.drawLine(ax - dp(6), ay - dp(2), ax - dp(2), ay + dp(2), stroke);
-        canvas.drawLine(ax - dp(2), ay + dp(2), ax + dp(2), ay - dp(2), stroke);
     }
 
-    private void drawRowNote(Canvas canvas, float top, List<String> lines) {
+    private void drawRowNote(Canvas canvas, float x, float top, List<String> lines) {
         float y = top;
         for (String line : lines) {
-            text(canvas, line, columnX + dp(6), y + dp(DETAIL), DETAIL, MUTED, sans, 0f);
+            text(canvas, line, x, y + dp(DETAIL), DETAIL, MUTED, sans, 0f);
             y += dp(DETAIL * 1.5f);
         }
     }
 
-    private void drawFooter(Canvas canvas) {
-        float y = footerTop;
+    private void drawFooter(Canvas canvas, float x, float width, int h) {
+        float y = h - dpRaw(14) - footerLines.size() * dp(FOOTER * 1.5f);
         stroke.setColor(LINE);
-        canvas.drawLine(columnX, y - dp(10), columnRight, y - dp(10), stroke);
+        canvas.drawLine(x, y - dp(8), x + width, y - dp(8), stroke);
         for (String line : footerLines) {
-            text(canvas, line, columnX, y + dp(FOOTER), FOOTER, DIM, mono, 0.08f);
+            text(canvas, line, x, y + dp(FOOTER), FOOTER, DIM, mono, 0.08f);
             y += dp(FOOTER * 1.5f);
         }
     }
 
-    private void drawMenu(Canvas canvas, int w, int h) {
+    private void drawMenu(Canvas canvas) {
         menuItems.clear();
         final float itemH = dp(52);
         final float top = menuRect.bottom + dp(6);
+        final float left = mainX;
+        final float right = mainRight;
         paint.setColor(PANEL);
-        canvas.drawRect(columnX, top, columnRight, top + itemH * MENU.length, paint);
+        canvas.drawRect(left, top, right, top + itemH * MENU.length, paint);
         stroke.setColor(LINE2);
-        canvas.drawRect(columnX, top, columnRight, top + itemH * MENU.length, stroke);
+        canvas.drawRect(left, top, right, top + itemH * MENU.length, stroke);
         float y = top;
         for (int i = 0; i < MENU.length; ++i) {
             final boolean disabled = busy || (i == 3 && !soundsReadyHint);
-            if (pressedId == (20 + i) && !disabled) {
+            final boolean pressed = pressedId == (20 + i) && !disabled;
+            if (pressed) {
                 paint.setColor(RED);
-                canvas.drawRect(columnX + dp(1), y + dp(1), columnRight - dp(1), y + itemH - dp(1), paint);
+                canvas.drawRect(left + dp(1), y + dp(1), right - dp(1), y + itemH - dp(1), paint);
             }
             if (i > 0) {
                 stroke.setColor(LINE);
-                canvas.drawLine(columnX, y, columnRight, y, stroke);
+                canvas.drawLine(left, y, right, y, stroke);
             }
-            menuItems.add(new RectF(columnX, y, columnRight, y + itemH));
-            final boolean pressed = pressedId == (20 + i) && !disabled;
-            text(canvas, MENU[i], columnX + dp(16), y + itemH / 2 + dp(5), NOTE, disabled ? DIM : (pressed ? INK : TEXT), sans, 0f);
+            menuItems.add(new RectF(left, y, right, y + itemH));
+            text(canvas, MENU[i], left + dp(16), y + itemH / 2 + dp(5), NOTE, disabled ? DIM : (pressed ? INK : TEXT), sans, 0f);
             y += itemH;
         }
     }
@@ -718,7 +732,6 @@ final class LauncherView extends View {
         return width;
     }
 
-    /** Splits a paragraph into the lines that fit: words only, so nothing is ever cut at the edge of the screen. */
     private List<String> wrap(String value, float size, Typeface face, float spacing, float maxWidth) {
         final List<String> lines = new ArrayList<String>();
         if (value == null || value.isEmpty()) return lines;
@@ -756,6 +769,8 @@ final class LauncherView extends View {
 
     // ---- touch ---------------------------------------------------------------------------------
 
+    private int openRow = -1;
+
     private int hitId(float x, float y) {
         if (menuOpen) {
             for (int i = 0; i < menuItems.size(); ++i) {
@@ -786,10 +801,7 @@ final class LauncherView extends View {
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             pressedId = hitId(x, y);
             pressStart = SystemClock.uptimeMillis();
-            if (pressedId != 0) {
-                invalidate();
-                return true;
-            }
+            invalidate();
             return true;
         }
         if (event.getAction() == MotionEvent.ACTION_CANCEL) {
@@ -803,7 +815,7 @@ final class LauncherView extends View {
         pressedId = 0;
         invalidate();
         if (id == 0 || id != pressed) {
-            if (menuOpen && id == 0) {  // a tap outside the menu closes it
+            if (menuOpen && id == 0) {
                 menuOpen = false;
                 invalidate();
             }
