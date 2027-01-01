@@ -331,6 +331,16 @@ public final class OfflineActivity extends Activity {
         return values;
     }
 
+    private static final int[] LOD_DISTANCES = {64, 96, 128, 192};
+    private static final int[] LOD_REAL = {0, 16, 32, 48, 64};
+
+    /** The nearest value this screen offers, so a setting from elsewhere lands on something a phone can actually draw. */
+    private static int nearest(int[] values, int wanted) {
+        int best = values[0];
+        for (int value : values) if (Math.abs(value - wanted) < Math.abs(best - wanted)) best = value;
+        return best;
+    }
+
     private static int parseInt(String value, int fallback) {
         try {
             return value == null ? fallback : Integer.parseInt(value.trim());
@@ -366,9 +376,18 @@ public final class OfflineActivity extends Activity {
         final java.util.LinkedHashMap<String, String> values = readOptions();
         final boolean lods = !"false".equals(values.get("lodsEnabled"));
         final int distance = parseInt(values.get("lodChunkRadius"), 64);
-        final int real = parseInt(values.get("lodRealRadius"), 0);
+        int real = parseInt(values.get("lodRealRadius"), 0);
+        final int keptDistance = nearest(LOD_DISTANCES, distance);
+        final int keptReal = nearest(LOD_REAL, real);
+        final boolean broughtBack = keptDistance != distance || keptReal != real;
+        if (keptDistance != distance) writeOption("distance", keptDistance);
+        if (keptReal != real) writeOption("real", keptReal);
+        distance = keptDistance;
+        real = keptReal;
         view.showSettings("Settings", "Before the world starts.",
-                "The switches that decide how far the world is drawn. Everything else is in the game's own Video Settings.",
+                broughtBack
+                        ? "The switches that decide how far the world is drawn. A reach beyond what the phone can hold was brought back to it; everything else is in the game's own Video Settings."
+                        : "The switches that decide how far the world is drawn. Everything else is in the game's own Video Settings.",
                 lods, distance, real);
     }
 
@@ -437,15 +456,8 @@ public final class OfflineActivity extends Activity {
                         source = "downloaded " + GAME_VERSION;
                     }
 
-                    File data = dataDir();
-                    if (!worldDataReady()) {
-                        status("Downloading Falcon's data tables (about 2.4 MB)…");
-                        File zip = new File(game, "tables.zip");
-                        downloadFile(TABLES_URL, zip, null, -1);
-                        unzip(zip, data);
-                        zip.delete();
-                    }
-                    if (!new File(data, "registries.json").isFile()) throw new IOException("the data tables did not unpack");
+                    final File data = dataDir();
+                    if (!worldDataReady()) ensureWorldData(jar, data, true);
 
                     // The sound effects are part of a normal first run: the game is silent without them.
                     if (!soundsReady(false)) {
@@ -729,6 +741,56 @@ public final class OfflineActivity extends Activity {
     }
 
     /** The client jar carries the game's assets folder (textures, language files, fonts, splashes): about 6 MB of it. */
+    private int extractData(File jar, File outDir) throws IOException {
+        ZipInputStream zip = new ZipInputStream(new java.io.FileInputStream(jar));
+        try {
+            byte[] buffer = new byte[65536];
+            ZipEntry entry;
+            int written = 0;
+            while ((entry = zip.getNextEntry()) != null) {
+                final String name = entry.getName();
+                if (!name.startsWith("data/") || name.endsWith("/")) continue;
+                final File out = new File(outDir, name);   // (the prefix stays: the game opens <data>/data/minecraft/...)
+                if (!out.getCanonicalPath().startsWith(outDir.getCanonicalPath())) continue;
+                final File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                final FileOutputStream stream = new FileOutputStream(out);
+                try {
+                    int n;
+                    while ((n = zip.read(buffer)) > 0) stream.write(buffer, 0, n);
+                } finally {
+                    stream.close();
+                }
+                ++written;
+            }
+            return written;
+        } finally {
+            zip.close();
+        }
+    }
+
+    /**
+     * What the game-exact world generator reads: Falcon's tables, and the game's own data folder out of the client file. Without
+     * the second one the generator cannot be made and the LODs stay at zero - the gate line said exactly that.
+     */
+    private void ensureWorldData(File jar, File data, boolean mayDownload) throws IOException {
+        if (!new File(data, "registries.json").isFile()) {
+            if (!mayDownload) throw new IOException("the data tables are not on this phone");
+            status("Downloading Falcon's data tables (about 2.4 MB)…");
+            final File zip = new File(assetsParent(), "tables.zip");
+            zip.getParentFile().mkdirs();
+            downloadFile(TABLES_URL, zip, null, -1);
+            unzip(zip, data);
+            zip.delete();
+        }
+        if (!new File(data, "data/minecraft/worldgen").isDirectory()) {
+            if (!jar.isFile()) throw new IOException("the game's client file is not on this phone");
+            status("Unpacking the game's world generation data…");
+            extractData(jar, data);
+        }
+        if (!worldDataReady()) throw new IOException("the world generation data did not unpack into " + data.getAbsolutePath());
+    }
+
     private int extractAssets(File jar, File outDir) throws IOException {
         ZipInputStream zip = new ZipInputStream(new java.io.FileInputStream(jar));
         int expected = 0;
@@ -1209,16 +1271,12 @@ public final class OfflineActivity extends Activity {
         }
         busy = true;
         view.setBusy(true);
-        status("Downloading Falcon's data tables (about 2.4 MB, once)…");
+        status("Getting the world generation data ready…");
         new Thread(new Runnable() {
             @Override public void run() {
                 String error = null;
                 try {
-                    File zip = new File(assetsParent(), "tables.zip");
-                    zip.getParentFile().mkdirs();
-                    downloadFile(TABLES_URL, zip, null, -1);
-                    unzip(zip, data);
-                    zip.delete();
+                    ensureWorldData(new File(assetsParent(), "client-" + GAME_VERSION + ".jar"), data, true);
                 } catch (Exception e) {
                     error = e.toString();
                 }
