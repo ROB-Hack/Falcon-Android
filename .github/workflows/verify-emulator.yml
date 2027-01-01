@@ -112,6 +112,9 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" emulator
           yes | "$sdk/sdkmanager" "emulator" "platform-tools" "system-images;android-29;default;x86_64" > /dev/null
           echo no | "$sdk/avdmanager" create avd -n test -k "system-images;android-29;default;x86_64" -d pixel
+          # A runner's disk cannot hold the emulator's default 7.3 GB userdata partition.
+          printf 'disk.dataPartition.size=2048M\nhw.ramSize=2048\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          grep -E 'dataPartition|ramSize' "$ANDROID_AVD_HOME/test.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -partition-size 2048 -gpu swiftshader_indirect -memory 2048 -dns-server 8.8.8.8 > emulator/emulator.log 2>&1 &
           adb="$ANDROID_HOME/platform-tools/adb"
           timeout 420 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' \

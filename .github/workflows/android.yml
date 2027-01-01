@@ -11,6 +11,10 @@ name: Android APK (arm64)
 on:
   push:
     branches: [main]
+    paths:  # only what this build is made of: a docs-only commit need not rebuild 439 targets
+      - 'patches/**'
+      - 'overlay/**'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
     inputs:
       release_tag:
