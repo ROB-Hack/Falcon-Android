@@ -17,13 +17,15 @@ work, written by Falcon's authors. This repository adds nothing to their code.
 | **Upstream** (`itarqos5/Falcon`) | The whole client, and its Android layer: `android/` (the manifest, the two Java activities, the JNI entry points, `build_apk.sh`), `src/platform/android/glfw_android.cpp` (the EGL/GLES window and the touch and key input), the `ANDROID` branches in `CMakeLists.txt`, and the launcher's page in `launcher/ui`. |
 | **This repository** | Only the CI: `.github/workflows/android.yml` builds that pinned upstream commit on a GitHub runner with the NDK, packages the APK, and signs it with this repository's own key so a new build installs over the previous one. `docs/build-notes.md` records what the build needs. |
 
-There is no patch and no changed source file here. The APK is upstream's Android build, compiled.
+The patches this repository carries are listed in `patches/` and applied to the pinned upstream commit at build time: the
+offline start (no account), the phone defaults for LODs, the LOD gate's own explanation on the debug screen, a folder
+button that opens a folder on Android, the desktop-OpenGL-through-Zink test build, and a Graphics API row that offers
+Vulkan and says why a driver refuses it. Each one is small and each one is ours; none of them changes what Falcon is.
 
 ## The APK
 
 Built by the "Android APK (arm64)" workflow and kept in that run's `falcon-android-arm64` artifact. This
-repository is private and stays private: the build is for its owner's own use, handed over as a file, not
-published.
+repository builds it for its owner and his friends. The APK is handed over as a file; it is not published here.
 
 - `arm64-v8a`, Android 8.0 (API 26) and later, OpenGL ES 3.2 required.
 - Two libraries in one app: the launcher (`LauncherActivity`, a web view showing the launcher page) and the
