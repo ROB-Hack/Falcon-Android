@@ -103,11 +103,13 @@ public final class OfflineActivity extends Activity {
             @Override public void onOpenFolder(String which) { openFolder(which); }
             @Override public void onPageChanged(int page) {
                 if (page == 4) openSettings();
+                else if (page == 5) refreshRenderMode();
                 else if (page == 1) refreshMods();
                 else if (page == 2) view.setShaderStatus(shaderNote());
                 else if (page == 3) refreshLog();
                 else if (page == 0) renderCurrent();
             }
+            @Override public void onRenderMode(int mode) { setRenderMode(mode); }
         });
         setContentView(view);
         view.setCapabilities(getPackageName().endsWith(".zink"));  // (the test build can offer shader packs; the ordinary one cannot)
@@ -118,6 +120,13 @@ public final class OfflineActivity extends Activity {
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
         autoplay = getIntent() != null && getIntent().getBooleanExtra("autoplay", false);
         final boolean autoDownload = getIntent() != null && getIntent().getBooleanExtra("download", false);
+        // --es page render opens the Rendering mode page at once, so a screenshot check does not depend on tapping a tile.
+        final boolean showRenderPage = getIntent() != null && "render".equals(getIntent().getStringExtra("page"));
+        if (showRenderPage) {
+            view.postDelayed(new Runnable() {
+                @Override public void run() { view.openRenderPage(); }
+            }, 800);
+        }
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty()) {
             useFolder(new File(fromIntent));
@@ -394,6 +403,7 @@ public final class OfflineActivity extends Activity {
     }
 
     private void openSettings() {
+        refreshRenderMode();  // (the Settings tile shows the mode that is written now)
         final java.util.LinkedHashMap<String, String> values = readOptions();
         final boolean lods = !"false".equals(values.get("lodsEnabled"));
         final int writtenDistance = parseInt(values.get("lodChunkRadius"), 64);
@@ -1248,6 +1258,122 @@ public final class OfflineActivity extends Activity {
         view.setMods(folder.getAbsolutePath(), mods.toArray(new String[0]));
     }
 
+    // ---------------------------------------------------------------- the rendering mode
+
+    /** The rendering mode this launcher has written: 0 is the phone's OpenGL ES, 1 is Falcon's Vulkan renderer. */
+    private int writtenRenderMode() {
+        return "vulkan".equals(readOptions().get("graphicsBackend")) ? 1 : 0;
+    }
+
+    private String renderModeValue() { return writtenRenderMode() == 1 ? "vulkan" : "opengl"; }
+
+    /** Writes the choice where the client reads it before it opens a window; the launch passes it too. */
+    private void setRenderMode(int mode) {
+        writeOptionText("graphicsBackend", mode == 1 ? "vulkan" : "opengl");
+        refreshRenderMode();
+    }
+
+    /** What the Rendering mode page shows: the written mode, the GPU line, and what Vulkan said last time. */
+    private void refreshRenderMode() {
+        view.setRenderState(writtenRenderMode(), gpuLine(), lastVulkanNote());
+    }
+
+    /** The GPU and its driver as this phone reports them, read from an offscreen EGL context: never hardcoded. */
+    private String gpuLine() {
+        String renderer = null;
+        String version = null;
+        final android.opengl.EGLDisplay display = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        if (display != null && display != android.opengl.EGL14.EGL_NO_DISPLAY) {
+            final int[] major = new int[1];
+            final int[] minor = new int[1];
+            if (android.opengl.EGL14.eglInitialize(display, major, 0, minor, 0)) {
+                final int[] wanted = {
+                        android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                        android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                        android.opengl.EGL14.EGL_RED_SIZE, 8, android.opengl.EGL14.EGL_GREEN_SIZE, 8,
+                        android.opengl.EGL14.EGL_BLUE_SIZE, 8, android.opengl.EGL14.EGL_ALPHA_SIZE, 8,
+                        android.opengl.EGL14.EGL_DEPTH_SIZE, 0, android.opengl.EGL14.EGL_STENCIL_SIZE, 0,
+                        android.opengl.EGL14.EGL_NONE};
+                final android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+                final int[] count = new int[1];
+                if (android.opengl.EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, count, 0) && count[0] > 0) {
+                    final int[] contextWanted = {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE};
+                    final android.opengl.EGLContext context = android.opengl.EGL14.eglCreateContext(display, configs[0],
+                            android.opengl.EGL14.EGL_NO_CONTEXT, contextWanted, 0);
+                    if (context != null && context != android.opengl.EGL14.EGL_NO_CONTEXT) {
+                        final int[] surfaceWanted = {android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE};
+                        final android.opengl.EGLSurface surface = android.opengl.EGL14.eglCreatePbufferSurface(display, configs[0], surfaceWanted, 0);
+                        if (surface != null && surface != android.opengl.EGL14.EGL_NO_SURFACE
+                                && android.opengl.EGL14.eglMakeCurrent(display, surface, surface, context)) {
+                            renderer = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+                            version = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION);
+                            android.opengl.EGL14.eglMakeCurrent(display, android.opengl.EGL14.EGL_NO_SURFACE,
+                                    android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                        }
+                        if (surface != null && surface != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(display, surface);
+                        android.opengl.EGL14.eglDestroyContext(display, context);
+                    }
+                }
+                android.opengl.EGL14.eglTerminate(display);
+            }
+        }
+        if (renderer == null) return "";
+        return "GPU: " + renderer + (version == null || version.isEmpty() ? "" : " / " + version);
+    }
+
+    /**
+     * What the game said the last time it tried Vulkan: the client logs one "graphics API:" line per start, with the note the
+     * fallback wrote ("vulkan could not be started (...): drawing with opengl"). The page shows that rather than a guess.
+     */
+    private String lastVulkanNote() {
+        final File[] candidates = {new File(gameDir(), "logs/latest.log"), new File(gameDir(), "falcon.log")};
+        for (File file : candidates) {
+            if (!file.isFile()) continue;
+            String found = null;
+            try {
+                final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file), "UTF-8"));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    final int at = line.indexOf("graphics API:");
+                    if (at < 0 || line.toLowerCase(Locale.US).indexOf("vulkan") < 0) continue;
+                    found = line.substring(at + "graphics API:".length()).trim();
+                }
+                reader.close();
+            } catch (Exception ignored) {
+                continue;
+            }
+            if (found == null || found.isEmpty()) continue;
+            final int dash = found.indexOf(" - ");
+            String why = dash >= 0 ? found.substring(dash + 3).trim() : found;
+            if (why.startsWith("vulkan ")) why = why.substring("vulkan ".length());
+            final int drawing = why.indexOf(": drawing with");
+            if (drawing > 0) why = why.substring(0, drawing);
+            if (!why.isEmpty()) return "Last launch: Vulkan " + why + ".";
+        }
+        return "";
+    }
+
+    /** Writes one option by its own name, keeping every other line of the file exactly as the game left it. */
+    private void writeOptionText(String name, String value) {
+        final File file = optionsFile();
+        final java.util.LinkedHashMap<String, String> values = readOptions();
+        values.put(name, value);
+        final StringBuilder out = new StringBuilder();
+        for (java.util.Map.Entry<String, String> entry : values.entrySet()) out.append(entry.getKey()).append(':').append(entry.getValue()).append('\n');
+        try {
+            final File folder = file.getParentFile();
+            if (folder != null && !folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not make the folder " + folder.getAbsolutePath());
+            final File temp = new File(file.getPath() + ".new");
+            final FileOutputStream stream = new FileOutputStream(temp);
+            stream.write(out.toString().getBytes("UTF-8"));
+            stream.close();
+            if (file.exists() && !file.delete()) throw new IOException("could not replace " + file.getAbsolutePath());
+            if (!temp.renameTo(file)) throw new IOException("could not put the options file in place");
+        } catch (Exception e) {
+            view.showError("Settings", "That did not save.", "What happened", plainReason(e), "Try again", "Close");
+        }
+    }
+
     /** The game's own log, last lines first for the screen to draw. */
     private void refreshLog() {
         final File[] candidates = {new File(gameDir(), "logs/latest.log"), new File(gameDir(), "falcon.log"),
@@ -1385,6 +1511,9 @@ public final class OfflineActivity extends Activity {
             "--game-dir", gameDir().getAbsolutePath(),
             "--username", "Player",
             "--uuid", uuid,
+            // (the rendering mode this launcher wrote: the client reads the flag before its own options file, so the choice
+            // the player made on the Rendering mode page is the one this launch uses)
+            "--graphics-api", renderModeValue(),
         };
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra("token", "");

@@ -39,6 +39,7 @@ final class LauncherView extends View {
         void onOpenFolder(String which);  // "game", "shaders" or "mods"
         void onPageChanged(int page);
         void onSettingsChanged(String key, int value);  // "lods" 0/1, "distance", "real", "scale"
+        void onRenderMode(int mode);  // 0: the phone's OpenGL ES, 1: Vulkan. Written before the next launch.
     }
 
     static final int EMPTY = 0;
@@ -65,7 +66,7 @@ final class LauncherView extends View {
     private static final int kLine = 0x1AFF7A84;
     private static final int kLine2 = 0x2EFF7A84;
 
-    private static final int PAGE_PLAY = 0, PAGE_MODS = 1, PAGE_SHADERS = 2, PAGE_LOGS = 3, PAGE_SETTINGS = 4;
+    private static final int PAGE_PLAY = 0, PAGE_MODS = 1, PAGE_SHADERS = 2, PAGE_LOGS = 3, PAGE_SETTINGS = 4, PAGE_RENDER = 5;
     private static final String[] NAV = {"Play", "Mods", "Shaders", "Logs", "Settings"};
     private static final int[] LOD_DISTANCES = {64, 96, 128, 192};
     private static final int[] LOD_REAL = {0, 16, 32, 48, 64};
@@ -100,6 +101,8 @@ final class LauncherView extends View {
     private final RectF shaderFolderRect = new RectF();
     private final RectF modsFolderRect = new RectF();
     private final List<RectF> settingRects = new ArrayList<RectF>();
+    private final List<RectF> renderCards = new ArrayList<RectF>();
+    private final RectF cancelRect = new RectF();
 
     private int mode = EMPTY;
     private String state = "First run";
@@ -122,6 +125,10 @@ final class LauncherView extends View {
     private boolean drawerOpen;
     private boolean menuOpen;
     private int modeBeforeSettings = EMPTY;
+    /** The rendering mode written before a launch (0: the phone's OpenGL ES, 1: Vulkan), the GPU line, and why Vulkan last failed. */
+    private int renderMode;
+    private String gpuText = "";
+    private String vulkanNote = "";
     private boolean lodsOn = true;
     private int lodDistance = 64;
     private int lodReal;
@@ -210,6 +217,18 @@ final class LauncherView extends View {
         this.primary = primary;
         this.secondary = secondary;
         setProgress(-1f);
+        invalidate();
+    }
+
+    /** What the Rendering mode page draws: the mode written now, the GPU as the driver reports it, and Vulkan's last refusal. */
+    void openRenderPage() {
+        setPage(PAGE_RENDER);
+    }
+
+    void setRenderState(int mode, String gpu, String note) {
+        this.renderMode = mode;
+        this.gpuText = gpu == null ? "" : gpu;
+        this.vulkanNote = note == null ? "" : note;
         invalidate();
     }
 
@@ -306,7 +325,21 @@ final class LauncherView extends View {
             final float top = navTop + dp(24) + (i / 2) * dp(72);
             settingRects.add(new RectF(left, top, left + tileW, top + dp(66)));
         }
+
+        // the Rendering mode page: one card per mode, full width, and the way back under them
+        renderCards.clear();
+        final float cardsTop = renderTop();
+        final float cardsRoom = Math.max(dp(46), bottomBarTop - dp(62) - cardsTop);
+        final float cardH = Math.min(dp(72), (cardsRoom - dp(16)) / 3f);
+        for (int i = 0; i < 3; ++i) {
+            final float top = cardsTop + i * (cardH + dp(8));
+            renderCards.add(new RectF(contentX, top, contentRight, top + cardH));
+        }
+        cancelRect.set(contentX, bottomBarTop - dp(52), contentX + Math.min(contentW, dp(150)), bottomBarTop - dp(16));
     }
+
+    /** Where the Rendering mode cards start: under the page's title, its one line, and the GPU line. */
+    private float renderTop() { return contentTop() + dp(58); }
 
     private boolean moving() {
         return since(transitionStart, 220) < 1f || since(pageStart, 200) < 1f
@@ -450,6 +483,7 @@ final class LauncherView extends View {
         else if (page == PAGE_SHADERS) drawShaders(canvas);
         else if (page == PAGE_LOGS) drawLogs(canvas);
         else if (page == PAGE_SETTINGS) drawSettings(canvas);
+        else if (page == PAGE_RENDER) drawRender(canvas);
         else drawPlayPage(canvas);
         canvas.restoreToCount(saved);
         drawBottomBar(canvas, h);
@@ -640,16 +674,64 @@ final class LauncherView extends View {
         }
     }
 
+    private void drawRender(Canvas canvas) {
+        pageTitle(canvas, "Rendering mode", "Uses the phone's own GPU driver. Applies on the next launch.");
+        text(canvas, gpuText.isEmpty() ? "GPU: reading the driver..." : gpuText, contentX, contentTop() + dp(44), 9.5f, kMuted, mono, 0.01f);
+        final String[] titles = {"OpenGL ES", "Vulkan / experimental", "Vulkan / Zink test"};
+        final String[] notes = {
+                "The phone's own OpenGL ES driver: the game's compiled shaders. Shader packs need desktop GL, so they stay off here.",
+                vulkanNote.isEmpty()
+                        ? "Falcon's own Vulkan renderer, tried rather than refused. If it cannot start, the game draws with OpenGL ES and says why."
+                        : vulkanNote,
+                "Desktop OpenGL through the phone's Vulkan driver. It is the separate Falcon Zink test app, so this build cannot start it.",
+        };
+        for (int i = 0; i < renderCards.size() && i < titles.length; ++i) {
+            final RectF rect = renderCards.get(i);
+            final boolean selected = renderMode == i;
+            final boolean available = i < 2;  // (the Zink path is another app: the card says so instead of vanishing)
+            paint.setColor(selected ? kPanel3 : kPanel2);
+            canvas.drawRect(rect, paint);
+            if (selected) {
+                stroke.setColor(kBrand);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(dp(1.5f));
+                canvas.drawRect(rect.left + dp(1), rect.top + dp(1), rect.right - dp(1), rect.bottom - dp(1), stroke);
+                stroke.setStyle(Paint.Style.FILL);
+            }
+            final float cx = rect.left + dp(24), cy = rect.centerY();
+            stroke.setColor(selected ? kBrand : (available ? kMuted : kOff));
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(dp(1.4f));
+            canvas.drawCircle(cx, cy, dp(7), stroke);
+            stroke.setStyle(Paint.Style.FILL);
+            if (selected) {
+                paint.setColor(kBrand);
+                canvas.drawCircle(cx, cy, dp(3.6f), paint);
+            }
+            final float titleY = rect.top + rect.height() * 0.40f;
+            text(canvas, titles[i], rect.left + dp(44), titleY, 12.5f, available ? kText : kMuted, sans, 0.01f);
+            text(canvas, ellipsis(notes[i], 10, rect.width() - dp(58)), rect.left + dp(44), titleY + dp(19), 10, kMuted, sans, 0f);
+        }
+        paint.setColor(pressedId == 43 ? kPanel3 : kPanel2);
+        canvas.drawRect(cancelRect, paint);
+        stroke.setColor(kLine);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(dp(1));
+        canvas.drawRect(cancelRect, stroke);
+        stroke.setStyle(Paint.Style.FILL);
+        text(canvas, "Cancel", cancelRect.centerX() - measure("Cancel", 12, sans, 0f) / 2, cancelRect.centerY() + dp(4), 12, kText2, sans, 0f);
+    }
+
     private void drawSettings(Canvas canvas) {
         float y = pageTitle(canvas, "Settings", "Written before the world opens.");
-        final String[] labels = {"LODs", "LOD reach", "Real terrain", "UI scale", "Game folder", "Shaders"};
+        final String[] labels = {"LODs", "LOD reach", "Real terrain", "UI scale", "Game folder", "Rendering mode"};
         final String[] values = {
                 lodsOn ? "on" : "off",
                 lodDistance + " chunks",
                 lodReal <= 0 ? "off" : lodReal + " chunks",
                 userScale + "%",
                 "open",
-                desktopGl ? "desktop GL" : "this driver",
+                renderMode == 1 ? "Vulkan" : "OpenGL ES",
         };
         for (int i = 0; i < settingRects.size(); ++i) {
             final RectF rect = settingRects.get(i);
@@ -800,6 +882,13 @@ final class LauncherView extends View {
             if (x < railW) return 0;
         }
         if (playRect.contains(x, y)) return 1;
+        if (page == PAGE_RENDER) {
+            for (int i = 0; i < renderCards.size(); ++i) {
+                if (renderCards.get(i).contains(x, y)) return 40 + i;
+            }
+            if (cancelRect.contains(x, y)) return 43;
+            return 0;
+        }
         if (page == PAGE_SETTINGS) {
             for (int i = 0; i < settingRects.size(); ++i) {
                 if (settingRects.get(i).contains(x, y)) return 30 + i;
@@ -872,7 +961,18 @@ final class LauncherView extends View {
                 if (actions != null) actions.onSettingsChanged("scale", userScale);
             } else if (row == 4) {
                 if (actions != null) actions.onOpenFolder("game");
+            } else if (row == 5) {
+                setPage(PAGE_RENDER);
             }
+        } else if (id >= 40 && id <= 42) {
+            final int chosen = id - 40;
+            if (chosen < 2) {  // (the Zink path is another app: its card explains that and does nothing)
+                renderMode = chosen;
+                if (actions != null) actions.onRenderMode(chosen);
+                invalidate();
+            }
+        } else if (id == 43) {
+            setPage(PAGE_SETTINGS);
         }
         return true;
     }

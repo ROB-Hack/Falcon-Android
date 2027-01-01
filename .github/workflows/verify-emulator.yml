@@ -144,6 +144,18 @@ jobs:
           sleep 8
           "$adb" exec-out screencap -p > emulator/state-1-first-run.png
 
+          # 1b. the Rendering mode page: the choice this build writes before a launch, with the GPU line and the mode cards
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es page render
+          sleep 6
+          "$adb" exec-out screencap -p > emulator/state-10-rendering.png
+          # the selected state, written the way the page writes it, then the page again: no coordinate guessing
+          "$adb" shell mkdir -p /sdcard/Android/media/xyz.literaluu.falcon/game
+          "$adb" shell 'echo graphicsBackend:vulkan > /sdcard/Android/media/xyz.literaluu.falcon/game/falcon_options.txt'
+          "$adb" shell am start -W -n xyz.literaluu.falcon/.OfflineActivity --es page render
+          sleep 6
+          "$adb" exec-out screencap -p > emulator/state-11-rendering-vulkan.png
+          "$adb" shell cat /sdcard/Android/media/xyz.literaluu.falcon/game/falcon_options.txt 2>/dev/null | tee emulator/options-after-choice.txt || true
+
           # 2. downloading: the red button is the download (the app is started with --ez download for this, so a layout
           #    change cannot make the script miss the button), and the whole flow is recorded for the motion.
           "$adb" root > /dev/null 2>&1 || true
