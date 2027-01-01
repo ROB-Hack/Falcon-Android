@@ -1,0 +1,21 @@
+diff --git a/android/build_apk.sh b/android/build_apk.sh
+index d2501ff..11c9a58 100755
+--- a/android/build_apk.sh
++++ b/android/build_apk.sh
+@@ -28,8 +28,15 @@ for library in libfalcon_game.so libfalcon_launcher.so; do
+ done
+ 
+ "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
++# FALCON_EXTRA_LIBS: more libraries for this ABI, packaged beside the game's own (Mesa's EGL and Zink driver, in the desktop-GL test
++# build). FALCON_PACKAGE: the app id, when the build has to install beside the ordinary one instead of over it.
++rename=()
++if [ -n "${FALCON_PACKAGE:-}" ]; then rename=(--rename-manifest-package "$FALCON_PACKAGE"); fi
++if [ -n "${FALCON_EXTRA_LIBS:-}" ]; then
++    for extra in "$FALCON_EXTRA_LIBS"/*.so; do cp "$extra" "$work/lib/$abi/"; done
++fi
+ "$tools/aapt2" link -o "$work/app.apk" -I "$jar" --manifest "$here/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 \
+-    --version-name "$version" --version-code "$code" -A "$work/assets" "$work/res.zip"
++    "${rename[@]}" --version-name "$version" --version-code "$code" -A "$work/assets" "$work/res.zip"
+ javac -encoding utf-8 -source 11 -target 11 -classpath "$jar" -d "$work/classes" $(find "$here/java" -name '*.java')
+ "$tools/d8" --release --min-api 26 --lib "$jar" --output "$work/dex" $(find "$work/classes" -name '*.class')
+ (cd "$work/dex" && zip -q "$work/app.apk" classes.dex)

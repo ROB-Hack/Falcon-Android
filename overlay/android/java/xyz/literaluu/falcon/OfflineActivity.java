@@ -65,6 +65,8 @@ public final class OfflineActivity extends Activity {
     private float fraction = -1f;
     private File assets;
     private volatile boolean busy;
+    /** A scripted run (an emulator check): go straight into the game once everything is in place. */
+    private boolean autoplay;
     /** Where the assets came from, shown with "Ready" (the download, a jar, an asset index). */
     private String source = "";
     /** The versions found in a folder he picked, when none of them is the one this build expects. */
@@ -89,6 +91,7 @@ public final class OfflineActivity extends Activity {
         setContentView(view);
 
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
+        autoplay = getIntent() != null && getIntent().getBooleanExtra("autoplay", false);
         String fromIntent = getIntent() != null ? getIntent().getStringExtra("assets") : null;
         if (fromIntent != null && !fromIntent.isEmpty()) {
             useFolder(new File(fromIntent));
@@ -868,6 +871,12 @@ public final class OfflineActivity extends Activity {
                                 "FILES " + (sounds ? "assets · sounds" : "assets only"),
                                 "SOURCE " + (source.isEmpty() ? "local folder" : source),
                         });
+                if (autoplay) {  // (a scripted run: no finger on the screen to press PLAY)
+                    autoplay = false;
+                    view.postDelayed(new Runnable() {
+                        @Override public void run() { play(); }
+                    }, 3000);
+                }
             }
         });
         getSharedPreferences("falcon", MODE_PRIVATE).edit().putString("assets", root.getAbsolutePath()).apply();

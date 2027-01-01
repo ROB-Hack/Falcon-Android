@@ -1,0 +1,214 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0cfac88..33091ba 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -402,6 +402,13 @@ add_library(falcon_base
+ if(ANDROID)
+     target_sources(falcon_base PRIVATE src/platform/android/glfw_android.cpp)
+     target_link_libraries(falcon_base PUBLIC EGL GLESv3 android log)
++    # An experimental build that presents desktop OpenGL through Mesa's Zink (libEGL_mesa.so, in the app's own libraries), so that
++    # a shader pack can run: it needs desktop OpenGL 3.3 and GLSL 330, which the phone's OpenGL ES driver does not have. Off by
++    # default; the ordinary build is the phone's own GLES and nothing here changes it.
++    option(FALCON_ZINK "Present desktop OpenGL through Mesa's Zink (experimental: shader packs)" OFF)
++    if(FALCON_ZINK)
++        target_compile_definitions(falcon_base PUBLIC FALCON_ZINK=1)
++    endif()
+ endif()
+ if(WIN32)
+     target_link_libraries(falcon_base PRIVATE windowscodecs)  # the system's picture codecs, for the WebP pictures Modrinth serves
+diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
+index 86501c1..66da674 100644
+--- a/src/platform/android/glfw_android.cpp
++++ b/src/platform/android/glfw_android.cpp
+@@ -21,9 +21,84 @@
+ #include <atomic>
+ #include <chrono>
+ #include <condition_variable>
++#include <cstdlib>
+ #include <deque>
+ #include <mutex>
+ #include <string>
++#include <utility>
++
++#ifdef FALCON_ZINK
++// The desktop-GL test build: Mesa's own EGL, presenting OpenGL through the phone's Vulkan driver (the Zink driver), instead of the
++// phone's OpenGL ES. A shader pack needs desktop OpenGL 3.3 and GLSL 330, which a GLES driver does not have; nothing else in the
++// game changes, and this file is the only place that talks to EGL. Every entry point is looked up in the app's own libEGL_mesa.so at
++// the first use, so the ordinary build still links against, and uses, the system EGL.
++namespace {
++struct MesaEgl {
++    void* library = nullptr;
++    PFNEGLGETDISPLAYPROC getDisplay = nullptr;
++    PFNEGLINITIALIZEPROC initialize = nullptr;
++    PFNEGLCHOOSECONFIGPROC chooseConfig = nullptr;
++    PFNEGLCREATECONTEXTPROC createContext = nullptr;
++    PFNEGLDESTROYCONTEXTPROC destroyContext = nullptr;
++    PFNEGLMAKECURRENTPROC makeCurrent = nullptr;
++    PFNEGLCREATEWINDOWSURFACEPROC createWindowSurface = nullptr;
++    PFNEGLDESTROYSURFACEPROC destroySurface = nullptr;
++    PFNEGLSWAPBUFFERSPROC swapBuffers = nullptr;
++    PFNEGLSWAPINTERVALPROC swapInterval = nullptr;
++    PFNEGLQUERYSURFACEPROC querySurface = nullptr;
++    PFNEGLGETPROCADDRESSPROC getProcAddress = nullptr;
++    PFNEGLGETERRORPROC getError = nullptr;
++    PFNEGLTERMINATEPROC terminate = nullptr;
++};
++
++MesaEgl& mesaEgl() {
++    static MesaEgl api = [] {
++        MesaEgl e;
++        // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
++        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
++        setenv("GALLIUM_DRIVER", "zink", 0);
++        setenv("ZINK_DESCRIPTORS", "lazy", 0);  // (the usual Zink tuning: fewer descriptor sets made per draw)
++        e.library = dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL);
++        if (e.library == nullptr) {
++            __android_log_print(ANDROID_LOG_ERROR, "falcon", "this build has no Zink EGL: %s", dlerror());
++            return e;
++        }
++        const auto load = [&e](const char* name) { return dlsym(e.library, name); };
++        e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
++        e.initialize = reinterpret_cast<PFNEGLINITIALIZEPROC>(load("eglInitialize"));
++        e.chooseConfig = reinterpret_cast<PFNEGLCHOOSECONFIGPROC>(load("eglChooseConfig"));
++        e.createContext = reinterpret_cast<PFNEGLCREATECONTEXTPROC>(load("eglCreateContext"));
++        e.destroyContext = reinterpret_cast<PFNEGLDESTROYCONTEXTPROC>(load("eglDestroyContext"));
++        e.makeCurrent = reinterpret_cast<PFNEGLMAKECURRENTPROC>(load("eglMakeCurrent"));
++        e.createWindowSurface = reinterpret_cast<PFNEGLCREATEWINDOWSURFACEPROC>(load("eglCreateWindowSurface"));
++        e.destroySurface = reinterpret_cast<PFNEGLDESTROYSURFACEPROC>(load("eglDestroySurface"));
++        e.swapBuffers = reinterpret_cast<PFNEGLSWAPBUFFERSPROC>(load("eglSwapBuffers"));
++        e.swapInterval = reinterpret_cast<PFNEGLSWAPINTERVALPROC>(load("eglSwapInterval"));
++        e.querySurface = reinterpret_cast<PFNEGLQUERYSURFACEPROC>(load("eglQuerySurface"));
++        e.getProcAddress = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(load("eglGetProcAddress"));
++        e.getError = reinterpret_cast<PFNEGLGETERRORPROC>(load("eglGetError"));
++        e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
++        return e;
++    }();
++    return api;
++}
++}  // namespace
++
++#define eglGetDisplay mesaEgl().getDisplay
++#define eglInitialize mesaEgl().initialize
++#define eglChooseConfig mesaEgl().chooseConfig
++#define eglCreateContext mesaEgl().createContext
++#define eglDestroyContext mesaEgl().destroyContext
++#define eglMakeCurrent mesaEgl().makeCurrent
++#define eglCreateWindowSurface mesaEgl().createWindowSurface
++#define eglDestroySurface mesaEgl().destroySurface
++#define eglSwapBuffers mesaEgl().swapBuffers
++#define eglSwapInterval mesaEgl().swapInterval
++#define eglQuerySurface mesaEgl().querySurface
++#define eglGetProcAddress mesaEgl().getProcAddress
++#define eglGetError mesaEgl().getError
++#define eglTerminate mesaEgl().terminate
++#endif
+ 
+ struct GLFWmonitor {
+     int unused = 0;
+@@ -223,7 +298,12 @@ void glfwWindowHintString(int, const char*) {}
+ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+     auto& s = state();
+     const bool noContext = g_clientApi == GLFW_NO_API;
++#ifdef FALCON_ZINK
++    const bool desktopGl = g_clientApi == GLFW_OPENGL_API;  // (Mesa's OpenGL, through the phone's Vulkan driver)
++    if (!noContext && g_clientApi != GLFW_OPENGL_ES_API && !desktopGl) return nullptr;
++#else
+     if (!noContext && g_clientApi != GLFW_OPENGL_ES_API) return nullptr;  // (there is no desktop OpenGL here)
++#endif
+     {   // the app starts the game once it has a surface; one that went away again is waited for
+         std::unique_lock<std::mutex> lock(s.mutex);
+         s.changed.wait_for(lock, std::chrono::seconds(10), [&] { return (s.surfaceChanged && s.pending != nullptr) || s.current != nullptr; });
+@@ -236,14 +316,27 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+         s.window->vulkan = true;
+         return s.window;
+     }
++#ifdef FALCON_ZINK
++    if (desktopGl) {
++        const auto getPlatformDisplay = mesaEgl().getProcAddress != nullptr
++                                            ? reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(mesaEgl().getProcAddress("eglGetPlatformDisplayEXT"))
++                                            : nullptr;
++        s.display = getPlatformDisplay != nullptr ? getPlatformDisplay(EGL_PLATFORM_ANDROID_KHR, EGL_DEFAULT_DISPLAY, nullptr) : eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    } else
++#endif
+     s.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+     if (s.display == EGL_NO_DISPLAY || !eglInitialize(s.display, nullptr, nullptr)) {
+         falcon::android::log("EGL could not be started");
+         return nullptr;
+     }
+     EGLint count = 0;
++    const EGLint renderable =
++#ifdef FALCON_ZINK
++        desktopGl ? EGL_OPENGL_BIT :
++#endif
++        EGL_OPENGL_ES3_BIT_KHR;
+     for (const EGLint depth : {24, 16}) {
+-        const EGLint wanted[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
++        const EGLint wanted[] = {EGL_RENDERABLE_TYPE, renderable, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+                                  EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth, EGL_STENCIL_SIZE, depth == 24 ? 8 : 0, EGL_NONE};
+         if (eglChooseConfig(s.display, wanted, &s.config, 1, &count) && count > 0) break;
+     }
+@@ -251,11 +344,28 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+         falcon::android::log("no suitable EGL configuration");
+         return nullptr;
+     }
+-    const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, 3, EGL_CONTEXT_MINOR_VERSION_KHR, 2, EGL_NONE};
+-    s.context = eglCreateContext(s.display, s.config, EGL_NO_CONTEXT, version);
+-    if (s.context == EGL_NO_CONTEXT) {
+-        falcon::android::log("this phone has no OpenGL ES 3.2");
+-        return nullptr;
++#ifdef FALCON_ZINK
++    if (desktopGl) {
++        // What Mesa's Zink offers over the phone's Vulkan driver, newest first; 3.3 core is the least a shader pack needs.
++        for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 5}, std::pair{4, 3}, std::pair{3, 3}}) {
++            const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, major, EGL_CONTEXT_MINOR_VERSION_KHR, minor,
++                                         EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE};
++            s.context = eglCreateContext(s.display, s.config, EGL_NO_CONTEXT, attributes);
++            if (s.context != EGL_NO_CONTEXT) break;
++        }
++        if (s.context == EGL_NO_CONTEXT) {
++            falcon::android::log("Zink gave no desktop OpenGL context");
++            return nullptr;
++        }
++    } else
++#endif
++    {
++        const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION_KHR, 3, EGL_CONTEXT_MINOR_VERSION_KHR, 2, EGL_NONE};
++        s.context = eglCreateContext(s.display, s.config, EGL_NO_CONTEXT, version);
++        if (s.context == EGL_NO_CONTEXT) {
++            falcon::android::log("this phone has no OpenGL ES 3.2");
++            return nullptr;
++        }
+     }
+     {
+         std::lock_guard<std::mutex> lock(s.mutex);
+@@ -268,7 +378,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
+     }
+     if (s.surface == EGL_NO_SURFACE) return nullptr;
+     s.window = new GLFWwindow();
++#ifdef FALCON_ZINK
++    s.window->es = !desktopGl;
++#else
+     s.window->es = true;
++#endif
+     return s.window;
+ }
+ 
+@@ -301,6 +415,18 @@ void glfwMakeContextCurrent(GLFWwindow* window) {
+ }
+ 
+ GLFWglproc glfwGetProcAddress(const char* name) {
++#ifdef FALCON_ZINK
++    if (mesaEgl().library != nullptr) {
++        // Mesa's EGL answers for the desktop entry points, and the core ones are exported by its libraries.
++        if (void* entry = reinterpret_cast<void*>(eglGetProcAddress(name))) return reinterpret_cast<GLFWglproc>(entry);
++        for (const char* library : {"libEGL_mesa.so", "libglapi.so"}) {
++            if (void* handle = dlopen(library, RTLD_NOW | RTLD_GLOBAL); handle != nullptr) {
++                if (void* entry = dlsym(handle, name)) return reinterpret_cast<GLFWglproc>(entry);
++            }
++        }
++        return nullptr;
++    }
++#endif
+     static void* library = dlopen("libGLESv3.so", RTLD_NOW);
+     if (library != nullptr) {
+         if (void* core = dlsym(library, name)) return reinterpret_cast<GLFWglproc>(core);
