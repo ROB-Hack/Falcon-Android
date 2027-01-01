@@ -69,6 +69,7 @@ public final class OfflineActivity extends Activity {
     private Button downloadButton;
     private Button chooseButton;
     private Button playButton;
+    private Button musicButton;
     private File assets;
     private volatile boolean busy;
     /** Where the assets came from, shown with "Ready" (the download, a jar, an asset index). */
@@ -111,6 +112,14 @@ public final class OfflineActivity extends Activity {
             @Override public void onClick(View v) { pickFolder(); }
         });
         column.addView(chooseButton);
+
+        musicButton = new Button(this);
+        musicButton.setText("Add music and discs (about 295 MB)");
+        musicButton.setVisibility(View.GONE);
+        musicButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { downloadMusic(); }
+        });
+        column.addView(musicButton);
 
         playButton = new Button(this);
         playButton.setText("Play");
@@ -203,6 +212,12 @@ public final class OfflineActivity extends Activity {
                         zip.delete();
                     }
                     if (!new File(data, "registries.json").isFile()) throw new IOException("the data tables did not unpack");
+
+                    // The sound effects are part of a normal first run: the game is silent without them.
+                    if (!soundsReady(false)) {
+                        status("Downloading the game's sound effects (about 90 MB)…");
+                        downloadSounds(false, assetsDir);
+                    }
                 } catch (Exception e) {
                     failure = e.toString();
                 }
@@ -330,6 +345,124 @@ public final class OfflineActivity extends Activity {
     }
 
     private void say(String text) { status(text); }
+
+    // ---------------------------------------------------------------- sounds
+
+    private File assetsDirNow() {
+        return assets != null ? assets : new File(getFilesDir(), "game/assets");
+    }
+
+    private boolean soundsReady(boolean withMusic) {
+        return new File(getFilesDir(), "game/sounds-" + (withMusic ? "all" : "sfx") + ".ok").isFile();
+    }
+
+    private void downloadMusic() {
+        if (busy) return;
+        busy = true;
+        musicButton.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String failure = null;
+                try {
+                    downloadSounds(true, assetsDirNow());
+                } catch (Exception e) {
+                    failure = e.toString();
+                }
+                final String problem = failure;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        busy = false;
+                        musicButton.setEnabled(true);
+                        if (problem != null) status("The music download did not finish: " + problem + "\nPress the button again to carry on.");
+                        else musicButton.setVisibility(View.GONE);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /**
+     * The game's sounds, from the same asset index the client jar names: each entry is an object at
+     * resources.download.minecraft.net/<first two characters of its hash>/<hash>. Every file is skipped when it is
+     * already on disk at its right size, so a dropped connection resumes where it stopped and a finished file is
+     * never fetched twice. The marker is written only when nothing is left missing.
+     */
+    private void downloadSounds(boolean withMusic, File assetsRoot) throws Exception {
+        JSONObject version = fetchVersionJson();
+        JSONObject index = version.getJSONObject("assetIndex");
+        String indexUrl = index.getString("url");
+        String indexSha1 = index.getString("sha1");
+        File marker = new File(getFilesDir(), "game/sounds-" + (withMusic ? "all" : "sfx") + ".ok");
+        File indexFile = new File(getFilesDir(), "game/assets-index-" + indexSha1 + ".json");
+        if (!indexFile.isFile()) {
+            status("Fetching the game's asset index…");
+            downloadFile(indexUrl, indexFile, indexSha1, index.getLong("size"));
+        }
+        JSONObject objects = new JSONObject(readAll("file://" + indexFile.getAbsolutePath())).getJSONObject("objects");
+
+        final List<String> names = new ArrayList<String>();
+        final List<String> hashes = new ArrayList<String>();
+        final List<Long> sizes = new ArrayList<Long>();
+        java.util.Iterator<String> keys = objects.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            boolean sound = name.startsWith("minecraft/sounds/") || name.equals("minecraft/sounds.json");
+            if (!sound) continue;
+            boolean music = name.startsWith("minecraft/sounds/music/") || name.startsWith("minecraft/sounds/records/");
+            if (music && !withMusic) continue;
+            JSONObject object = objects.getJSONObject(name);
+            names.add(name);
+            hashes.add(object.getString("hash"));
+            sizes.add(object.getLong("size"));
+        }
+
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger failed = new java.util.concurrent.atomic.AtomicInteger();
+        final int total = names.size();
+        Runnable worker = new Runnable() {
+            @Override public void run() {
+                int i;
+                while ((i = next.getAndIncrement()) < total) {
+                    String name = names.get(i);
+                    String hash = hashes.get(i);
+                    long size = sizes.get(i);
+                    File target = new File(assetsRoot, name);
+                    if (target.isFile() && target.length() == size) { done.incrementAndGet(); continue; }
+                    File parent = target.getParentFile();
+                    if (parent != null) parent.mkdirs();
+                    boolean ok = false;
+                    for (int attempt = 0; attempt < 3 && !ok; ++attempt) {
+                        try {
+                            downloadFile("https://resources.download.minecraft.net/" + hash.substring(0, 2) + "/" + hash, target, hash, size);
+                            ok = true;
+                        } catch (Exception e) {
+                            try { Thread.sleep(500L * (attempt + 1)); } catch (InterruptedException ignored) { }
+                        }
+                    }
+                    if (ok) {
+                        int n = done.incrementAndGet();
+                        if (n % 250 == 0) status("Downloading sounds… " + n + " of " + total + " files");
+                    } else {
+                        failed.incrementAndGet();
+                    }
+                }
+            }
+        };
+        Thread[] threads = new Thread[4];
+        for (int i = 0; i < threads.length; ++i) {
+            threads[i] = new Thread(worker);
+            threads[i].start();
+        }
+        for (Thread thread : threads) thread.join();
+
+        if (failed.get() > 0) {
+            throw new IOException((total - failed.get()) + " of " + total + " sound files are in place; "
+                    + failed.get() + " failed");
+        }
+        marker.createNewFile();
+        source = (source.isEmpty() ? "" : source + ", ") + (withMusic ? "music and discs" : "sound effects") + " (" + total + " files)";
+    }
 
     private static String sha1(File file) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-1");
@@ -750,6 +883,7 @@ public final class OfflineActivity extends Activity {
             @Override public void run() {
                 pathView.setText("Game files: " + assets.getAbsolutePath());
                 playButton.setEnabled(true);
+                if (!soundsReady(true)) musicButton.setVisibility(View.VISIBLE);
                 status("Ready. Play starts the game offline." + (source.isEmpty() ? "" : " (" + source + ")"));
             }
         });

@@ -1,0 +1,14 @@
+diff --git a/src/client.cpp b/src/client.cpp
+index 1b65a4d..35aa964 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -382,6 +382,9 @@ int Client::run() {
+     if (persistOptions && !optionsFile.contains("renderDistance")) {
+         VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
+         gameOptions.renderDistance = 6;
++        // The distant LODs are the cheap way to see far - no chunk is made for them - so a phone keeps them even
++        // on the Fast preset, which turns them off for a desktop. Low detail, 64 chunks: what the preset already set.
++        gameOptions.lodsEnabled = true;
+     }
+ #endif
+     if (options_.language) gameOptions.language = *options_.language;
