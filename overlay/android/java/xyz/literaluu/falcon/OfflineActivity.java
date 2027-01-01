@@ -96,7 +96,10 @@ public final class OfflineActivity extends Activity {
                 writeOption(key, value);
             }
             @Override public void onPickFolder() { pickFolder(); }
-            @Override public void onMusic() { downloadMusic(); }
+            @Override public void onMusic(boolean on) {
+                getSharedPreferences("falcon", MODE_PRIVATE).edit().putBoolean("wantMusic", on).apply();
+                if (on && !soundsReady(true)) downloadMusic();
+            }
             @Override public void onOpenFolder(String which) { openFolder(which); }
             @Override public void onPageChanged(int page) {
                 if (page == 3) openSettings();
@@ -107,6 +110,7 @@ public final class OfflineActivity extends Activity {
         setContentView(view);
         view.setCapabilities(getPackageName().endsWith(".zink"));  // (the test build can offer shader packs; the ordinary one cannot)
         view.setUserScale(getSharedPreferences("falcon", MODE_PRIVATE).getInt("uiScale", 100));
+        view.setMusicWanted(getSharedPreferences("falcon", MODE_PRIVATE).getBoolean("wantMusic", false));
         view.setShaderStatus(shaderNote());  // (the test build can offer shader packs; the ordinary one cannot)
 
         // For a scripted run (an emulator check): --es assets <folder> runs the same resolution the picker does.
@@ -1245,8 +1249,10 @@ public final class OfflineActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 final boolean sounds = soundsReady(false);
-                view.setMusicAvailable(!soundsReady(true));
+                final boolean music = soundsReady(true);
+                view.setMusicAvailable(!music);
                 refreshFiles();
+                if (!music && getSharedPreferences("falcon", MODE_PRIVATE).getBoolean("wantMusic", false)) downloadMusic();
                 view.showReady("Ready", "Everything is in place.",
                         "Starts Falcon offline. No account, no sign-in.",
                         "v1.5.2 · OpenGL ES 3.2 · " + GAME_VERSION + (worldDataReady() ? "" : " · world data unpacks on Play"),

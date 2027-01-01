@@ -36,7 +36,7 @@ final class LauncherView extends View {
         void onMenu();
         void onMenuItem(int index);
         void onPickFolder();          // Files: the folder the game files live in
-        void onMusic();               // Files: the sound effects and music
+        void onMusic(boolean on);     // Files: the optional music and discs
         void onOpenFolder(String which);  // Files and Shaders: hand a folder to the phone ("game" or "shaders")
         void onPageChanged(int page);     // the settings page loads its values when it comes forward
         void onSettingsChanged(String key, int value);  // "lods" 0/1, "distance" chunks, "real" chunks
@@ -134,6 +134,7 @@ final class LauncherView extends View {
     private String[][] fileRows = new String[0][];
     private String shaderState = "Not available on this driver.";
     private int userScale = 100;
+    private boolean musicOn;
     private String savedState = "", savedHeadline = "", savedNote = "";
     private final List<String> headlineLines = new ArrayList<String>();
     private final List<String> noteLines = new ArrayList<String>();
@@ -219,6 +220,7 @@ final class LauncherView extends View {
     void setBusy(boolean busy) { this.busy = busy; invalidate(); }
     void setCapabilities(boolean desktopGl) { this.desktopGl = desktopGl; invalidate(); }
     void setMusicAvailable(boolean available) { soundsReadyHint = available; }
+    void setMusicWanted(boolean on) { musicOn = on; invalidate(); }
     void setActions(Actions actions) { this.actions = actions; }
     void setFiles(String[][] rows) { fileRows = rows == null ? new String[0][] : rows; invalidate(); }
     void setShaderStatus(String text) { if (text != null) shaderState = text; invalidate(); }
@@ -593,9 +595,21 @@ final class LauncherView extends View {
         drawButton(canvas, filesFolderRect, "OPEN THE FOLDER", pressedId == 36);
         filesPickRect.set(mainX + halfW + gap, y + dp(6), mainRight, y + dp(6) + dp(46));
         drawButton(canvas, filesPickRect, "USE A FOLDER", pressedId == 37);
-        filesMusicRect.set(mainX, filesPickRect.bottom + dp(4), mainRight, filesPickRect.bottom + dp(4) + dp(30));
-        text(canvas, soundsReadyHint ? "Add music and discs" : "Sound effects: not downloaded yet", mainX,
-                filesMusicRect.centerY() + dp(4), LINK - 1, soundsReadyHint ? MUTED : RED_HI, sans, 0f);
+        filesMusicRect.set(mainX, filesPickRect.bottom + dp(6), mainRight, filesPickRect.bottom + dp(6) + dp(34));
+        final float boxSize = dp(16);
+        final RectF box = new RectF(mainX, filesMusicRect.centerY() - boxSize / 2, mainX + boxSize, filesMusicRect.centerY() + boxSize / 2);
+        if (musicOn) {
+            paint.setColor(RED);
+            canvas.drawRect(box, paint);
+        } else {
+            stroke.setColor(LINE2);
+            canvas.drawRect(box, stroke);
+        }
+        text(canvas, "Music and discs", mainX + boxSize + dp(12), filesMusicRect.centerY() + dp(4), LINK - 1,
+                musicOn ? TEXT : MUTED, sans, 0f);
+        final String state = musicOn ? (soundsReadyHint ? "downloading" : "on the phone") : "optional";
+        final float width = measure(state, DETAIL - 1, mono, 0.04f);
+        text(canvas, state, mainRight - width, filesMusicRect.centerY() + dp(4), DETAIL - 1, DIM, mono, 0.04f);
     }
 
     /** Shaders: the honest state of this driver, and the folder the packs go in. */
@@ -1053,7 +1067,9 @@ final class LauncherView extends View {
         } else if (id == 37) {
             if (actions != null) actions.onPickFolder();
         } else if (id == 38) {
-            if (actions != null) actions.onMusic();
+            musicOn = !musicOn;
+            if (actions != null) actions.onMusic(musicOn);
+            invalidate();
         } else if (id == 39) {
             if (actions != null) actions.onOpenFolder("shaders");
         } else if (id >= 30 && id <= 35) {
