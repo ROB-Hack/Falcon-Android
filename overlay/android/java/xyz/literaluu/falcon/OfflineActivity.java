@@ -314,7 +314,7 @@ public final class OfflineActivity extends Activity {
         throw last != null ? last : new IOException("download failed");
     }
 
-    private void say(String text) { status(text); }
+
 
     // ---------------------------------------------------------------- sounds
 
