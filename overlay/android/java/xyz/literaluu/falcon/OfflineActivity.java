@@ -102,9 +102,10 @@ public final class OfflineActivity extends Activity {
             }
             @Override public void onOpenFolder(String which) { openFolder(which); }
             @Override public void onPageChanged(int page) {
-                if (page == 3) openSettings();
-                else if (page == 1) refreshFiles();
+                if (page == 4) openSettings();
+                else if (page == 1) refreshMods();
                 else if (page == 2) view.setShaderStatus(shaderNote());
+                else if (page == 3) refreshLog();
                 else if (page == 0) renderCurrent();
             }
         });
@@ -1224,8 +1225,52 @@ public final class OfflineActivity extends Activity {
     }
 
     /** Hands a folder to the phone. When no file manager answers, the path itself, so it can still be found by hand. */
+    /** The mods folder the game reads, and what is in it: .wasm mods only, which is what Falcon can run. */
+    private void refreshMods() {
+        final File folder = modsDir();
+        folder.mkdirs();
+        final String[] names = folder.list();
+        final List<String> mods = new ArrayList<String>();
+        if (names != null) {
+            Arrays.sort(names);
+            for (String name : names) {
+                if (name.toLowerCase(Locale.US).endsWith(".wasm")) mods.add(name);
+            }
+        }
+        view.setMods(folder.getAbsolutePath(), mods.toArray(new String[0]));
+    }
+
+    /** The game's own log, last lines first for the screen to draw. */
+    private void refreshLog() {
+        final File[] candidates = {new File(gameDir(), "logs/latest.log"), new File(gameDir(), "falcon.log"),
+                new File(storageRoot(), "logs/latest.log")};
+        for (File file : candidates) {
+            if (!file.isFile()) continue;
+            try {
+                final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(file), "UTF-8"));
+                final StringBuilder text = new StringBuilder();
+                final java.util.ArrayDeque<String> tail = new java.util.ArrayDeque<String>();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    tail.addLast(line);
+                    if (tail.size() > 400) tail.removeFirst();
+                }
+                reader.close();
+                for (String kept : tail) text.append(kept).append('\n');
+                view.setLog(text.toString());
+                return;
+            } catch (Exception ignored) {
+                // (an unreadable log is not a failure worth a dialog: the screen says there is none)
+            }
+        }
+        view.setLog("");
+    }
+
+    private File modsDir() { return new File(gameDir(), "mods"); }
+
     private void openFolder(String which) {
-        final File folder = "shaders".equals(which) ? new File(gameDir(), "shaderpacks") : storageRoot();
+        final File folder = "shaders".equals(which) ? new File(gameDir(), "shaderpacks")
+                : "mods".equals(which) ? modsDir() : storageRoot();
         folder.mkdirs();
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW);
