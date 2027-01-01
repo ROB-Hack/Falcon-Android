@@ -11,7 +11,7 @@ index 49028f8..0fe7576 100644
      int droppedCount_ = 0;
      std::optional<BlockHit> target_;
 diff --git a/src/game/game_session_debug.cpp b/src/game/game_session_debug.cpp
-index 4c11c48..d2df875 100644
+index 4c11c48..cf94712 100644
 --- a/src/game/game_session_debug.cpp
 +++ b/src/game/game_session_debug.cpp
 @@ -186,6 +186,11 @@ bool GameSession::debugChord(int key) {
@@ -21,34 +21,38 @@ index 4c11c48..d2df875 100644
 +    if (keyIs("key.debug.showAllBlockTags", key)) {  // F3 + O: the debug screen's whole tag list, or only its first few
 +        debugCombo_ = true;
 +        showAllBlockTags_ = !showAllBlockTags_;
-+        debugMessage(showAllBlockTags_ ? "all block tags are shown" : "block tags are cut to a few lines");
++        debugMessage(showAllBlockTags_ ? "the block tag list is shown" : "the block tag list is hidden");
 +    }
      if (keyIs("key.debug.clearChat", key)) {
          debugCombo_ = true;
          chat_.clear();
 diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
-index dcd7ef3..bd18563 100644
+index dcd7ef3..ee3d82d 100644
 --- a/src/game/game_session_f3.cpp
 +++ b/src/game/game_session_f3.cpp
-@@ -135,9 +135,17 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
-         if (blockTags_) {  // (DebugEntryLookingAt: every tag that holds it)
+@@ -121,18 +121,11 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+     static constexpr const char* kDimensions[3] = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"};
+     const auto describeBlock = [&](const char* title, int x, int y, int z, const char* group) {
+         const std::string state = registry_->describe(renderer_.level().block(x, y, z));  // "oak_log[axis=y]"
+-        const std::size_t open = state.find('[');
+         out.group(group, format("%s: %d, %d, %d", title, x, y, z));  // (no "§n": the overlay's font has no formatting codes, it drew the two characters)
+-        out.group(group, "minecraft:" + state.substr(0, open));
+-        for (std::size_t at = open == std::string::npos ? state.size() : open + 1; at < state.size();) {
+-            std::size_t end = state.find_first_of(",]", at);
+-            if (end == std::string::npos) end = state.size();
+-            std::string property = state.substr(at, end - at);
+-            if (const std::size_t eq = property.find('='); eq != std::string::npos) property.replace(eq, 1, ": ");
+-            out.group(group, property);
+-            at = end + 1;
+-        }
+-        if (blockTags_) {  // (DebugEntryLookingAt: every tag that holds it)
++        // The block itself, on one line: its id and the state it is in. A block is in dozens of tags, and a line for each of
++        // them (and one for each property) filled the left column down the screen, so the tags are behind F3 + O.
++        out.group(group, "minecraft:" + state);
++        if (blockTags_ && showAllBlockTags_) {
              if (debugTagNames_.empty()) debugTagNames_ = blockTags_->tagNames();
              const auto index = static_cast<std::size_t>(registry_->state(renderer_.level().block(x, y, z)).block);
-+            // A block can be in dozens of tags, and every one of them on a line of its own covered half the screen: a few are
-+            // shown and the rest are counted, with the whole list behind F3 + O.
-+            static constexpr int kTagLines = 4;
-+            int shown = 0, held = 0;
              for (const std::string& tag : debugTagNames_) {
--                if (blockTags_->contains(tag, index)) out.group(group, "#minecraft:" + tag);
-+                if (!blockTags_->contains(tag, index)) continue;
-+                ++held;
-+                if (showAllBlockTags_ || shown < kTagLines) out.group(group, "#minecraft:" + tag);
-+                ++shown;
-             }
-+            if (shown > kTagLines && !showAllBlockTags_) out.group(group, "+" + std::to_string(shown - kTagLines) + " more tags (F3 + O)");
-         }
-     };
- 
 diff --git a/src/game/key_mappings.cpp b/src/game/key_mappings.cpp
 index 4bd7017..6c0d800 100644
 --- a/src/game/key_mappings.cpp
