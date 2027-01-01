@@ -1,17 +1,19 @@
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 3ededc4f..22d43c59 100644
+index 3ededc4..c3ebf2f 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
-@@ -37,6 +37,8 @@
+@@ -36,6 +36,10 @@
+ // phone's OpenGL ES. A shader pack needs desktop OpenGL 3.3 and GLSL 330, which a GLES driver does not have; nothing else in the
  // game changes, and this file is the only place that talks to EGL. Every entry point is looked up in the app's own libEGL_mesa.so at
  // the first use, so the ordinary build still links against, and uses, the system EGL.
- namespace falcon::android {
++namespace {
++int g_clientApi = GLFW_OPENGL_API;  // (which client API the window was asked for, and so which EGL to talk to)
++}  // namespace
 +
-+extern int g_clientApi;   // (defined below: which client API the window was asked for, and so which EGL to talk to)
+ namespace falcon::android {
  void showError(const std::string& message);  // (defined below: the app's own dialog)
  }
- 
-@@ -127,8 +129,18 @@ std::string vulkanSummary() {
+@@ -127,31 +131,48 @@ std::string vulkanSummary() {
  std::string graphicsDiagnostics() { return {}; }
  #endif
  
@@ -29,10 +31,38 @@ index 3ededc4f..22d43c59 100644
 +MesaEgl& loadEgl(bool desktop) {
 +    {
          MesaEgl e;
-         // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
-         setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
-@@ -147,11 +159,16 @@ MesaEgl& mesaEgl() {
-                 setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
+-        // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
+-        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
+-        setenv("GALLIUM_DRIVER", "zink", 0);
+-        setenv("ZINK_DESCRIPTORS", "lazy", 0);  // (the usual Zink tuning: fewer descriptor sets made per draw)
+-        // Mesa looks for its gallium driver (libgallium_dri.so, which is Zink in this build) beside the libraries it was given,
+-        // and the app's own library folder is not on the loader's search path for that name: point it there explicitly, from the
+-        // place this very library was loaded from.
+-        Dl_info self{};
+-        if (dladdr(reinterpret_cast<void*>(&mesaEgl), &self) != 0 && self.dli_fname != nullptr) {
+-            const std::string path(self.dli_fname);
+-            const std::size_t slash = path.find_last_of('/');
+-            if (slash != std::string::npos) {
+-                const std::string folder = path.substr(0, slash);
+-                setenv("LIBGL_DRIVERS_PATH", folder.c_str(), 0);
+-                setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
++        if (desktop) {  // (Mesa's own settings, and only for Mesa: the phone's EGL is left alone)
++            // Before Mesa initialises: its GL driver is the Zink one, and it comes from this app's own libraries.
++            setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
++            setenv("GALLIUM_DRIVER", "zink", 0);
++            setenv("ZINK_DESCRIPTORS", "lazy", 0);  // (the usual Zink tuning: fewer descriptor sets made per draw)
++            // Mesa looks for its gallium driver (libgallium_dri.so, which is Zink in this build) beside the libraries it was
++            // given, and the app's own library folder is not on the loader's search path for that name: point it there
++            // explicitly, from the place this very library was loaded from.
++            Dl_info self{};
++            if (dladdr(reinterpret_cast<void*>(&mesaEgl), &self) != 0 && self.dli_fname != nullptr) {
++                const std::string path(self.dli_fname);
++                const std::size_t slash = path.find_last_of('/');
++                if (slash != std::string::npos) {
++                    const std::string folder = path.substr(0, slash);
++                    setenv("LIBGL_DRIVERS_PATH", folder.c_str(), 0);
++                    setenv("MESA_LOADER_DRIVER_PATH", folder.c_str(), 0);
++                }
              }
          }
 -        e.library = dlopen("libEGL_mesa.so", RTLD_NOW | RTLD_GLOBAL);
@@ -52,7 +82,7 @@ index 3ededc4f..22d43c59 100644
          }
          const auto load = [&e](const char* name) { return dlsym(e.library, name); };
          e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
-@@ -170,8 +187,7 @@ MesaEgl& mesaEgl() {
+@@ -170,8 +191,7 @@ MesaEgl& mesaEgl() {
          e.queryString = reinterpret_cast<PFNEGLQUERYSTRINGPROC>(load("eglQueryString"));
          e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
          return e;
@@ -62,3 +92,11 @@ index 3ededc4f..22d43c59 100644
  }
  
  // What the display says it is: Mesa's own EGL answers with its version, the phone's with the vendor's.
+@@ -378,7 +398,6 @@ using falcon::android::Event;
+ using falcon::android::state;
+ 
+ namespace {
+-int g_clientApi = GLFW_OPENGL_API;
+ GLFWmonitor g_monitor;
+ GLFWvidmode g_mode{};
+ }  // namespace
