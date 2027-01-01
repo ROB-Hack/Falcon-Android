@@ -1,22 +1,30 @@
 diff --git a/src/platform/android/glfw_android.cpp b/src/platform/android/glfw_android.cpp
-index 3ededc4..5f63131 100644
+index 3ededc4..3ef59ed 100644
 --- a/src/platform/android/glfw_android.cpp
 +++ b/src/platform/android/glfw_android.cpp
-@@ -36,6 +36,10 @@
- // phone's OpenGL ES. A shader pack needs desktop OpenGL 3.3 and GLSL 330, which a GLES driver does not have; nothing else in the
- // game changes, and this file is the only place that talks to EGL. Every entry point is looked up in the app's own libEGL_mesa.so at
- // the first use, so the ordinary build still links against, and uses, the system EGL.
+@@ -31,6 +31,11 @@
+ #include <string>
+ #include <utility>
+ 
++// Which client API the window was asked for, and so which EGL this file talks to: both builds read it.
 +namespace {
-+int g_clientApi = GLFW_OPENGL_API;  // (which client API the window was asked for, and so which EGL to talk to)
++int g_clientApi = GLFW_OPENGL_API;
 +}  // namespace
 +
- namespace falcon::android {
- void showError(const std::string& message);  // (defined below: the app's own dialog)
- }
-@@ -127,31 +131,53 @@ std::string vulkanSummary() {
+ #ifdef FALCON_ZINK
+ // The desktop-GL test build: Mesa's own EGL, presenting OpenGL through the phone's Vulkan driver (the Zink driver), instead of the
+ // phone's OpenGL ES. A shader pack needs desktop OpenGL 3.3 and GLSL 330, which a GLES driver does not have; nothing else in the
+@@ -127,31 +132,60 @@ std::string vulkanSummary() {
  std::string graphicsDiagnostics() { return {}; }
  #endif
  
++#ifdef FALCON_ZINK
++// (the Zink region above is inside an unnamed namespace: the dialog's caller needs the name outside it)
++namespace falcon::android {
++std::string graphicsDiagnostics() { return ::graphicsDiagnostics(); }
++}
++#endif
++
 +MesaEgl& loadEgl(bool desktop);   // (below: the one loader, for Mesa and for the phone's own EGL)
 +
  MesaEgl& mesaEgl() {
@@ -87,7 +95,7 @@ index 3ededc4..5f63131 100644
          }
          const auto load = [&e](const char* name) { return dlsym(e.library, name); };
          e.getDisplay = reinterpret_cast<PFNEGLGETDISPLAYPROC>(load("eglGetDisplay"));
-@@ -170,8 +196,7 @@ MesaEgl& mesaEgl() {
+@@ -170,8 +204,7 @@ MesaEgl& mesaEgl() {
          e.queryString = reinterpret_cast<PFNEGLQUERYSTRINGPROC>(load("eglQueryString"));
          e.terminate = reinterpret_cast<PFNEGLTERMINATEPROC>(load("eglTerminate"));
          return e;
@@ -97,7 +105,7 @@ index 3ededc4..5f63131 100644
  }
  
  // What the display says it is: Mesa's own EGL answers with its version, the phone's with the vendor's.
-@@ -378,7 +403,6 @@ using falcon::android::Event;
+@@ -378,7 +411,6 @@ using falcon::android::Event;
  using falcon::android::state;
  
  namespace {
