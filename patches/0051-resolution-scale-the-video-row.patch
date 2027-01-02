@@ -1,0 +1,55 @@
+--- a/src/game/game_options.cpp	2027-01-02 14:23:28.803708169 +0200
++++ b/src/game/game_options.cpp	2027-01-02 14:24:23.024199912 +0200
+@@ -89,6 +89,7 @@
+     f.set("highContrastBlockOutline", highContrastBlockOutline);
+ 
+     f.set("maxFps", framerateLimit);
++    f.set("resolutionScale", resolutionScale);
+     f.set("enableVsync", enableVsync);
+     f.set("inactivityFpsLimit", static_cast<int>(inactivityFpsLimit));
+     f.set("guiScale", guiScale);
+@@ -226,6 +227,16 @@
+     highContrastBlockOutline = f.getBool("highContrastBlockOutline", highContrastBlockOutline);
+ 
+     framerateLimit = std::clamp(f.getInt("maxFps", framerateLimit), 10, 260);
++    {   // Resolution Scale is one of its steps: a hand-edited or older value snaps to the nearest one it offers
++        const int steps[6] = {100, 75, 50, 40, 30, 25};
++        const int wanted = std::clamp(f.getInt("resolutionScale", resolutionScale), 25, 100);
++        resolutionScale = steps[0];
++        for (const int step : steps) {
++            const int gap = step > wanted ? step - wanted : wanted - step;
++            const int best = resolutionScale > wanted ? resolutionScale - wanted : wanted - resolutionScale;
++            if (gap < best) resolutionScale = step;
++        }
++    }
+     enableVsync = f.getBool("enableVsync", enableVsync);
+     inactivityFpsLimit = readEnum(f, "inactivityFpsLimit", inactivityFpsLimit, 2);
+     guiScale = std::clamp(f.getInt("guiScale", guiScale), 0, 64);
+--- a/src/game/options_video_screens.cpp	2027-01-02 14:23:29.371713418 +0200
++++ b/src/game/options_video_screens.cpp	2027-01-02 14:24:20.392176293 +0200
+@@ -268,6 +268,25 @@
+             [](const GameOptions& g) { return static_cast<int>(std::lround(g.gamma * 100.0)); }, [](GameOptions& g, int v) { g.gamma = v / 100.0; },
+             [tr](int p) { return p == 0 ? tr("options.gamma.min") : p == 50 ? tr("options.gamma.default") : p == 100 ? tr("options.gamma.max") : std::to_string(p); }, false);
+ 
++    {   // Resolution Scale: the world's pixels as a percentage of the window's. The GUI and the HUD are drawn after the upscale, at the window's size.
++        Option o;
++        o.kind = Kind::Cycle;
++        o.name = "Resolution Scale";
++        o.tooltip = "Draws the world at a fraction of the window's size and scales it up, so a shader pack costs fewer pixels. The HUD and the menus stay sharp.";
++        for (const int percent : {100, 75, 50, 40, 30, 25}) o.values.push_back(std::to_string(percent) + "%");
++        o.read = [](const GameOptions& g) {
++            const int steps[6] = {100, 75, 50, 40, 30, 25};
++            for (int i = 0; i < 6; ++i) {
++                if (steps[i] == g.resolutionScale) return i;
++            }
++            return 0;
++        };
++        o.write = [](GameOptions& g, int v) {
++            const int steps[6] = {100, 75, 50, 40, 30, 25};
++            g.resolutionScale = steps[std::clamp(v, 0, 5)];
++        };
++        b.add(0, 0, std::move(o), false);
++    }
+     b.toggle(0, 1, tr("options.fullscreen"), {}, Impact::None, &GameOptions::fullscreen, false);
+     b.toggle(0, 1, tr("options.exclusiveFullscreen"),
+              "Exclusive fullscreen might prevent some input methods from working, but adaptive sync (Nvidia G-Sync, AMD FreeSync) should work.\nOtherwise all input methods are "
