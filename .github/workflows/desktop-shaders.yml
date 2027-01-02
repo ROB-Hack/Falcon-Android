@@ -1,4 +1,4 @@
-name: Desktop build (Linux) with the shader settings work
+name: Desktop build (Linux) of the shader settings branch
 
 on:
   workflow_dispatch:
@@ -10,30 +10,18 @@ jobs:
   desktop:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          path: fork
-
       - name: What the desktop build needs
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            libgl1-mesa-dev libglu1-mesa-dev wayland-protocols libwayland-dev libwayland-bin libxkbcommon-dev libxkbcommon-x11-dev
+            libgl1-mesa-dev libglu1-mesa-dev wayland-protocols libwayland-dev libwayland-bin \
+            libxkbcommon-dev libxkbcommon-x11-dev
 
-      - name: Upstream, at the commit the fork builds
+      - name: The branch the pull request is from
         run: |
-          git clone --quiet https://github.com/itarqos5/Falcon upstream
-          git -C upstream checkout --quiet e48d869fb7fcda53186168314d84de04cc4d42f6
-
-      - name: The shader settings patches, and nothing else
-        run: |
-          for p in 0031 0032 0042 0043 0044 0045 0047 0048; do
-            patch=$(ls "$PWD"/fork/patches/${p}-*.patch)
-            echo "applying $(basename "$patch")"
-            git -C upstream apply "$patch"
-          done
-          git -C upstream status --short
+          git clone --quiet --branch shader-settings https://github.com/ROB-Hack/Falcon upstream
+          git -C upstream log --oneline -3
 
       - name: Configure
         run: |
@@ -43,18 +31,14 @@ jobs:
             -DFALCON_BUILD_TESTS=ON \
             -DFALCON_CCACHE=OFF
 
-      - name: Build
-        run: cmake --build build -j"$(nproc)"
+      - name: Build the client
+        run: cmake --build build -j"$(nproc)" --target Falcon
+
+      - name: Build the tests
+        run: cmake --build build -j"$(nproc)" --target falcon_tests
+
+      - name: Run them
+        run: ./build/tests/falcon_tests
 
       - name: What was built
-        run: |
-          find build -maxdepth 3 -type f -name "falcon*" -perm -u+x | head
-          ls -l build/falcon* 2>/dev/null | head
-
-      - name: Tests
-        run: |
-          if [ -d build/tests ] || ls build/*test* >/dev/null 2>&1; then
-            ctest --test-dir build --output-on-failure || true
-          else
-            echo "no test target in this tree"
-          fi
+        run: ls -l build/Falcon build/tests/falcon_tests
