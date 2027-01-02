@@ -11,7 +11,7 @@ permissions:
 
 env:
   UPSTREAM_REPOSITORY: itarqos5/Falcon
-  UPSTREAM_COMMIT: d72f3bdc79f008dcde24a9aed4c357b40340e559
+  UPSTREAM_COMMIT: e48d869fb7fcda53186168314d84de04cc4d42f6
 
 jobs:
   javac:
