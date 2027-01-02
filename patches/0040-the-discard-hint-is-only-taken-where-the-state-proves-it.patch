@@ -1,0 +1,16 @@
+diff --git a/src/vulkan/gl_draw.cpp b/src/vulkan/gl_draw.cpp
+index d631a9c..67380e6 100644
+--- a/src/vulkan/gl_draw.cpp
++++ b/src/vulkan/gl_draw.cpp
+@@ -108,7 +108,10 @@ bool beginRendering() {
+     // A pass that writes the whole of its colour attachments does not need what they hold: the contents are discarded rather than
+     // loaded (on a tile-based GPU a load is a full read of the attachment out of system memory), and the transition may start from
+     // UNDEFINED, which tells the driver the same thing. Depth is not treated this way: a pack samples it after the pass that writes it.
+-    const bool discardColour = s.discardAttachmentsThisDraw;
++    // Only what the state can prove is discarded: blending reads the destination, so a blended pass keeps its load, and a scissor
++    // that does not cover the target leaves part of it unwritten. There is no colour write mask in this emulation - every channel is
++    // written - so that condition holds by construction.
++    const bool discardColour = s.discardAttachmentsThisDraw && s.blendMask == 0 && !s.scissorTest;
+     s.discardAttachmentsThisDraw = false;
+     const auto attachable = [&](const Attachment& a, VkImageAspectFlags aspect, bool discard) {
+         if (*a.layout == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL && !discard) return;
