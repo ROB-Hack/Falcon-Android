@@ -1,0 +1,210 @@
+--- a/include/falcon/shaderpacks/shader_options.hpp	2027-01-02 13:28:59.705875143 +0200
++++ b/include/falcon/shaderpacks/shader_options.hpp	2027-01-02 13:28:45.521746704 +0200
+@@ -15,6 +15,9 @@
+     std::string value;                 // what the pack ships with ("true" / "false" for a switch)
+     std::vector<std::string> choices;  // {"false", "true"} for a switch
+     std::vector<std::string> labels;   // one for each choice
++    // The pack's own words for the row: `prefix.NAME` / `suffix.NAME` around the value, and `option.NAME.comment` (else the text after
++    // the value list in the #define) as the tooltip.
++    std::string prefix, suffix, comment;
+     bool toggle = false;
+     bool slider = false;               // the pack lists it in `sliders`: its values are numbers and it is drawn as a slider
+     // (`profile`: shaders.properties' profile.NAME = OPT=value lines: one setting that sets several;
+@@ -28,8 +31,8 @@
+ struct ShaderPage {
+     std::string name;                // "" for the root page
+     std::string label;               // the lang file's word for it, else its name
+-    int columns = 1;
+-    std::vector<std::string> items;  // option names, sub-page names, "<profile>", "<empty>"
++    int columns = 2;
++    std::vector<std::string> items;  // option names, [sub-page] names, "<profile>", "<empty>", "*"
+ };
+ 
+ // A pack's options, twice: everything it declares, and what its own screen lines choose to show. The second is what Iris would put on
+--- a/src/game/options_video_screens.cpp	2027-01-02 13:28:59.705875143 +0200
++++ b/src/game/options_video_screens.cpp	2027-01-02 13:28:52.645811170 +0200
+@@ -1268,12 +1268,13 @@
+     ShaderCard header;
+     // On a sub-page Back goes up to the pack's root page; on the root it leaves the menu (as it always did).
+     const bool subPage = settingsPage_ > 0 && settingsPage_ < static_cast<int>(settingsPages_.size());
+-    button(header, l.listX, l.listY, 60, "Back", subPage ? 12 : 9, {});
+-    button(header, l.listX + 64, l.listY, 60, "Reset", 10, {});
++    button(header, l.listX, l.listY, 52, "Back", subPage ? 12 : 9, {});
++    button(header, l.listX + 56, l.listY, 52, "Apply", 16, {});  // saves and reloads without closing, as Iris's Apply does
++    button(header, l.listX + 112, l.listY, 52, "Reset", 10, {});
+     const bool hasAll = settingsAll_.size() > settings_.size();
+     if (hasAll) {  // a pack whose screens list only some of its options must not be able to hide the rest
+-        const std::string toggle = settingsShowAll_ ? "Pack's screens" : "All " + std::to_string(settingsAll_.size());
+-        button(header, l.listX + 128, l.listY, 84, toggle.c_str(), 11, {});
++        const std::string toggle = settingsShowAll_ ? "Screens" : "All " + std::to_string(settingsAll_.size());
++        button(header, l.listX + l.listWidth - 72, l.listY, 72, toggle.c_str(), 11, {});
+     }
+     shaderCards_.push_back(std::move(header));
+     {   // What the pack declares, what its screens show, and how many profiles.
+@@ -1317,9 +1318,11 @@
+         }
+         return nullptr;
+     };
+-    const auto isPage = [&](const std::string& name) {
++    const auto isPage = [&](const std::string& name) {  // a sub-page is written [NAME] in its parent's screen line
++        if (name.size() < 3 || name.front() != '[' || name.back() != ']') return false;
++        const std::string bare = name.substr(1, name.size() - 2);
+         for (const ShaderPage& candidate : settingsPages_) {
+-            if (!candidate.name.empty() && candidate.name == name) return true;
++            if (!candidate.name.empty() && candidate.name == bare) return true;
+         }
+         return false;
+     };
+@@ -1349,20 +1352,25 @@
+                 button(rowCard, prevX, y + 1, 18, "<", 7, option->name);
+                 button(rowCard, nextX, y + 1, 18, ">", 8, option->name);
+             }
+-            const std::string fitted = ellipsize(font(), shown, 80);
++            const std::string fitted = ellipsize(font(), option->prefix + shown + option->suffix, 80);
+             g.text(fitted, static_cast<float>(prevX + 61 - g.textWidth(fitted) / 2), static_cast<float>(y + 6), kWhite);
++            if (whole) {
++                if (!option->comment.empty()) g.setTooltip(option->comment, mouseX, mouseY, x, y, cellW, 20);
++                else g.setTooltip(option->label + " (" + option->name + ")", mouseX, mouseY, x, y, cellW, 20);
++            }
+             shaderCards_.push_back(std::move(rowCard));
+             continue;
+         }
+         if (isPage(item)) {  // a sub-page: its own button, which opens it
++            const std::string bare = item.substr(1, item.size() - 2);
+             const std::string label = [&] {
+                 for (const ShaderPage& candidate : settingsPages_) {
+-                    if (candidate.name == item) return candidate.label.empty() ? candidate.name : candidate.label;
++                    if (candidate.name == bare) return (candidate.label.empty() ? candidate.name : candidate.label) + "...";
+                 }
+-                return item;
++                return bare;
+             }();
+             ShaderCard rowCard;
+-            if (whole) button(rowCard, x, y + 1, cellW, label.c_str(), 15, item);
++            if (whole) button(rowCard, x, y + 1, cellW, label.c_str(), 15, bare);
+             else {
+                 g.fill(x, y, x + cellW, y + 20, withAlpha(kBlack, 0.45f));
+                 g.text(ellipsize(font(), label, cellW - 16), static_cast<float>(x + 8), static_cast<float>(y + 6), kWhite);
+@@ -1386,7 +1394,7 @@
+             const auto index = at == option->choices.end() ? 0 : static_cast<std::size_t>(at - option->choices.begin());
+             const int filled = static_cast<int>(static_cast<double>(bar.width - 2) * static_cast<double>(index) / static_cast<double>(option->choices.size() - 1));
+             g.fill(bar.x + 1, bar.y + 1, bar.x + 1 + filled, bar.y + bar.height - 1, withAlpha(kRed, 0.55f));
+-            const std::string text = ellipsize(font(), shown, bar.width - 6);
++            const std::string text = ellipsize(font(), option->prefix + shown + option->suffix, bar.width - 6);
+             g.text(text, static_cast<float>(bar.x + (bar.width - g.textWidth(text)) / 2), static_cast<float>(bar.y + 2), kWhite);
+             if (whole) settingsSliders_.emplace_back(option->name, bar);
+         } else {
+@@ -1395,11 +1403,14 @@
+                 button(rowCard, prevX, y + 1, 18, "<", 7, option->name);
+                 button(rowCard, nextX, y + 1, 18, ">", 8, option->name);
+             }
+-            const std::string fitted = ellipsize(font(), shown, 80);
++            const std::string fitted = ellipsize(font(), option->prefix + shown + option->suffix, 80);
+             g.text(fitted, static_cast<float>(prevX + 61 - g.textWidth(fitted) / 2), static_cast<float>(y + 6), kWhite);
++            if (whole) {  // tapping the value itself cycles forward, as a left click on Iris's button does
++                rowCard.buttons.push_back({Rect{prevX + 18, y + 1, 86, 18}, {}, 8, option->name, -1});
++            }
+         }
+-        if (whole && option->label != option->name) {  // the pack named it: its name is the useful tooltip
+-            g.setTooltip(option->label + " (" + option->name + ")", mouseX, mouseY, x, y, cellW, 20);
++        if (whole) {
++            g.setTooltip(option->comment.empty() ? option->label + " (" + option->name + ")" : option->comment, mouseX, mouseY, x, y, cellW, 20);
+         }
+         shaderCards_.push_back(std::move(rowCard));
+     }
+@@ -1796,6 +1807,16 @@
+                         settingsShowAll_ = !settingsShowAll_;
+                         shaderScroll_ = 0.0f;
+                         break;
++                    case 16: {  // Apply: what changed is saved and the pack reloaded, the menu stays open
++                        const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(settingsPack_) : nullptr;
++                        if (pack != nullptr && settingsChosen_ != settingsSaved_) {
++                            services_.shaders->choose(*pack, settingsChosen_);
++                            settingsSaved_ = settingsChosen_;
++                            if (services_.options.shaderPack == settingsPack_) applyShaderPack(settingsPack_);
++                            shaderNote_ = "Applied.";
++                        }
++                        break;
++                    }
+                     case 12:  // Back on a sub-page: up to the pack's root page
+                         settingsPage_ = 0;
+                         shaderScroll_ = 0.0f;
+--- a/src/shaderpacks/shader_options.cpp	2027-01-02 13:28:59.705875143 +0200
++++ b/src/shaderpacks/shader_options.cpp	2027-01-02 13:28:45.521746704 +0200
+@@ -201,6 +201,11 @@
+             }
+             const auto label = words.find("option." + line.name);
+             option.label = label != words.end() ? plain(label->second) : line.name;
++            const auto prefix = words.find("prefix." + line.name), suffix = words.find("suffix." + line.name);
++            if (prefix != words.end()) option.prefix = plain(prefix->second);
++            if (suffix != words.end()) option.suffix = plain(suffix->second);
++            const auto comment = words.find("option." + line.name + ".comment");
++            if (comment != words.end()) option.comment = plain(comment->second);
+             for (const std::string& choice : option.choices) {
+                 const auto found = words.find("value." + line.name + "." + choice);
+                 option.labels.push_back(found != words.end() ? plain(found->second) : toggle ? (choice == "true" ? "On" : "Off") : choice);
+@@ -223,7 +228,22 @@
+             list.pages.push_back(std::move(made));
+             return list.pages.back();
+         };
+-        std::istringstream in(screens);
++        // A trailing backslash continues the line (shaders.properties uses it for long screen lists).
++        std::string joined;
++        {
++            std::istringstream raw(screens);
++            for (std::string line; std::getline(raw, line);) {
++                if (!line.empty() && line.back() == '\r') line.pop_back();
++                if (!line.empty() && line.back() == '\\') {
++                    joined += line.substr(0, line.size() - 1);
++                    joined += ' ';
++                    continue;
++                }
++                joined += line;
++                joined += '\n';
++            }
++        }
++        std::istringstream in(joined);
+         for (std::string source; std::getline(in, source);) {
+             const std::size_t eq = source.find('=');
+             if (eq == std::string::npos) continue;
+@@ -234,7 +254,7 @@
+             };
+             trim(key);
+             trim(value);
+-            if (key == "sliders" || key == "slidersOrder") {
++            if (key == "sliders") {
+                 std::istringstream names(value);
+                 for (std::string name; names >> name;) sliderNames.insert(name);
+                 continue;
+@@ -257,6 +277,31 @@
+             std::istringstream items(value);
+             for (std::string item; items >> item;) made.items.push_back(item);
+         }
++        {   // `*` stands for every option no screen names, in the place the star holds
++            std::set<std::string> named;
++            for (const ShaderPage& written : list.pages) {
++                for (const std::string& item : written.items) {
++                    if (!item.empty() && item.front() == '[') named.insert(item.substr(1, item.size() - 2));
++                    else named.insert(item);
++                }
++            }
++            std::vector<std::string> rest;
++            for (const ShaderOption& option : list.all) {
++                if (option.profile || named.count(option.name) != 0) continue;
++                rest.push_back(option.name);
++            }
++            for (ShaderPage& written : list.pages) {
++                std::vector<std::string> items;
++                for (const std::string& item : written.items) {
++                    if (item != "*") {
++                        items.push_back(item);
++                        continue;
++                    }
++                    items.insert(items.end(), rest.begin(), rest.end());
++                }
++                written.items = std::move(items);
++            }
++        }
+         if (list.pages.empty()) {  // (a pack with no screen lines: one page of everything it declares)
+             ShaderPage root;
+             for (const ShaderOption& option : list.all) root.items.push_back(option.name);
