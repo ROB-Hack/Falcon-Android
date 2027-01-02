@@ -1,0 +1,49 @@
+--- a/src/game/options_video_screens.cpp	2027-01-02 14:10:46.734928113 +0200
++++ b/src/game/options_video_screens.cpp	2027-01-02 14:10:44.394906489 +0200
+@@ -590,7 +590,9 @@
+     const int leftMargin = kMargin + kPageWidth + 6;
+     l.listX = leftMargin;
+     l.listY = kListTop;
+-    l.listWidth = std::min(width_ - leftMargin - kMargin, 420);
++    // The touch controls draw the close button in the screen's top right corner; the list stops short of it rather than under it.
++    const int closeColumn = 34;
++    l.listWidth = std::min(width_ - leftMargin - kMargin - closeColumn, 420);
+     // (VulkanMod puts the box under the list when there is no room of 200 beside it; a list that can give up some width keeps it beside, where it can be read.)
+     if (width_ - (leftMargin + l.listWidth + 6) - 10 < 200 && width_ - leftMargin - kMargin - 6 - 200 >= 300) l.listWidth = width_ - leftMargin - kMargin - 6 - 200;
+     l.listHeight = std::max(40, height_ - kListTop - kListBottom);
+@@ -607,7 +609,7 @@
+     l.tipY = y;
+     l.tipWidth = tipWidth;
+     l.searchX = leftMargin;
+-    l.searchWidth = std::min(width_ - kMargin - leftMargin - 4, 413);
++    l.searchWidth = std::min(width_ - kMargin - leftMargin - 4 - closeColumn, 413);
+     const int padding = 10;
+     l.doneWidth = font().width(text("gui.done")) + 2 * padding;
+     l.applyWidth = font().width("Apply") + 2 * padding;
+@@ -1270,13 +1272,22 @@
+     ShaderCard header;
+     // On a sub-page Back goes up to the pack's root page; on the root it leaves the menu (as it always did).
+     const bool subPage = settingsPage_ > 0 && settingsPage_ < static_cast<int>(settingsPages_.size());
+-    button(header, l.listX, l.listY, 52, "Back", subPage ? 12 : 9, {});
+-    button(header, l.listX + 56, l.listY, 52, "Apply", 16, {});  // saves and reloads without closing, as Iris's Apply does
+-    button(header, l.listX + 112, l.listY, 52, "Reset", 10, {});
++    // The header, measured rather than placed: Back, Apply and Reset at the list's left edge, each as wide as its own word, and the All/Screens toggle against
++    // the list's right edge, which stops short of the close button.
++    int headerX = l.listX;
++    const auto headerButton = [&](const char* label, int action) {
++        const int w = std::max(46, font().width(label) + 16);
++        button(header, headerX, l.listY, w, label, action, {});
++        headerX += w + 4;
++    };
++    headerButton("Back", subPage ? 12 : 9);
++    headerButton("Apply", 16);  // saves and reloads without closing, as Iris's Apply does
++    headerButton("Reset", 10);
+     const bool hasAll = settingsAll_.size() > settings_.size();
+     if (hasAll) {  // a pack whose screens list only some of its options must not be able to hide the rest
+         const std::string toggle = settingsShowAll_ ? "Screens" : "All " + std::to_string(settingsAll_.size());
+-        button(header, l.listX + l.listWidth - 72, l.listY, 72, toggle.c_str(), 11, {});
++        const int toggleW = std::max(64, font().width(toggle) + 16);
++        button(header, l.listX + l.listWidth - toggleW, l.listY, toggleW, toggle.c_str(), 11, {});
+     }
+     shaderCards_.push_back(std::move(header));
+     {   // What the pack declares, what its screens show, and how many profiles.
