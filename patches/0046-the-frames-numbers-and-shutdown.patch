@@ -1,0 +1,192 @@
+--- a/include/falcon/mods/wasm/api.hpp	2027-01-02 14:08:23.049593753 +0200
++++ b/include/falcon/mods/wasm/api.hpp	2027-01-02 14:08:09.633469148 +0200
+@@ -127,7 +127,8 @@
+     kEventScreenDraw = 36,    // each frame it is shown (kFieldX/Y the mouse): draw on it with the hud_ calls
+     kEventScreenClosed = 37,  // it went away
+     kEventEntityImpact = 38,  // a projectile of the mod's struck (a0 its id, kFieldX/Y/Z, kTextDetail "block", "player" or the mob's type)
+-    kEventCount = 39,
++    kEventShutdown = 39,      // it is about to be unloaded (a0 why: kShutdownClose, kShutdownReload or kShutdownSwitchedOff)
++    kEventCount = 40,
+ };
+ 
+ // What the numbers of an event are. Which ones are set depends on the event (see Event above).
+@@ -220,6 +221,20 @@
+ 
+ // The player's numbers, for falcon_player_number(which) (as the raw bits of a float: the host function returns f32). The ones from 8 on are behind the `player`
+ // permission: a version 1 mod reads the first eight behind `world` as it always did.
++// Why a mod is being unloaded: kEventShutdown's a0.
++enum ShutdownReason : std::int32_t {
++    kShutdownClose = 0,        // the client is closing, or the world it was running in is
++    kShutdownReload = 1,       // the player reloaded it
++    kShutdownSwitchedOff = 2,  // the player switched it off
++};
++
++// What frame_number's `which` is (the frame rate and the frame's own times, as the debug screen shows them).
++enum FrameNumber : std::int32_t {
++    kFrameFps = 0,         // frames a second, measured over the last second
++    kFrameMillis = 1,      // the last frame's time, in milliseconds
++    kFrameGpuMillis = 2,   // the last frame's time on the GPU, in milliseconds
++};
++
+ enum PlayerNumber : std::int32_t {
+     kPlayerX = 0,
+     kPlayerY = 1,
+--- a/include/falcon/mods/wasm/mod_host.hpp	2027-01-02 14:08:23.049593753 +0200
++++ b/include/falcon/mods/wasm/mod_host.hpp	2027-01-02 14:08:09.637469185 +0200
+@@ -178,6 +178,7 @@
+     std::function<void(int&, int&)> hudSize;
+     std::function<bool(int key)> keyDown;  // (only for a mod that asked for its key's own state; the keys it bound go through keyEvent)
+     std::function<float(int which)> playerNumber;  // PlayerNumber (api.hpp)
++    std::function<float(int which)> frameNumber;   // FrameNumber (api.hpp): the frame rate and the frame's times
+     std::function<std::string(int which)> worldText;  // WorldText (api.hpp)
+     std::function<std::int64_t()> worldTime;       // the day's tick count
+     std::function<bool()> worldOpen;
+--- a/src/mods/wasm/host_functions.cpp	2027-01-02 14:08:23.089594123 +0200
++++ b/src/mods/wasm/host_functions.cpp	2027-01-02 14:08:09.637469185 +0200
+@@ -1054,6 +1054,20 @@
+     return nullptr;
+ }
+ 
++FALCON_HOST(host_frame_number) {
++    FALCON_BEGIN();
++    const int which = args.i32();
++    // The frame rate and the frame's times say nothing about the player, so this needs no permission: a mod that only draws a HUD can read it.
++    const ModBridge* bridge = mod->bridge();
++    if (bridge == nullptr || !bridge->frameNumber) {
++        *ret = static_cast<std::uint32_t>(kErrUnavailable);
++        return nullptr;
++    }
++    const float value = bridge->frameNumber(which);
++    *reinterpret_cast<float*>(ret) = value;  // (an f32 return: the same slot, read as a float by the module)
++    return nullptr;
++}
++
+ // ---- the world, version 2: the writes and the queries the façade has (world/mod_world.hpp) ------------------------------------------------
+ // Every one of them needs the `world` permission, and every write is counted against this tick's allowance (SandboxLimits::maxWorldWritesPerTick) before it
+ // happens: a mod that asks for one fill too many is refused whole, not given a part of it.
+@@ -2631,6 +2645,7 @@
+         {"world_time", "i()", host_world_time},
+         {"world_text", "i(iii)", host_world_text},
+         {"player_number", "f(i)", host_player_number},
++        {"frame_number", "f(i)", host_frame_number},
+         // the world's other writes and queries (version 2)
+         {"world_fill", "i(iiiiiiiiiii)", host_world_fill},
+         {"world_break_block", "i(iii)", host_world_break_block},
+--- a/src/mods/wasm/mod_host.cpp	2027-01-02 14:08:23.089594123 +0200
++++ b/src/mods/wasm/mod_host.cpp	2027-01-02 14:08:13.085501073 +0200
+@@ -143,6 +143,7 @@
+         case kEventInit:
+         case kEventTick:
+         case kEventFrame:
++        case kEventShutdown:
+             return 0;  // the mod's own life cycle, always allowed
+         case kEventKeyPressed:
+         case kEventKeyReleased:
+@@ -1220,8 +1221,12 @@
+         return true;
+     }
+ 
+-    void unload(Found& item) {
++    // `reason` is what kEventShutdown's a0 says. A mod that trapped is not told: it is exactly the state in which calling it again is a bad idea.
++    void unload(Found& item, int reason = kShutdownClose) {
+         if (!item.mod) return;
++        if (item.entry.state == ModState::Loaded && item.mod->wants(kEventShutdown)) {
++            item.mod->fire(kEventShutdown, reason);
++        }
+         item.mod.reset();
+         item.entry.state = ModState::Disabled;
+         item.entry.reason.clear();
+@@ -1400,7 +1405,7 @@
+         if (on) {
+             impl_->load(item);
+         } else {
+-            impl_->unload(item);
++            impl_->unload(item, kShutdownSwitchedOff);
+         }
+         impl_->refresh();
+         return true;
+@@ -1411,7 +1416,7 @@
+ bool ModHost::reloadMod(const std::string& id) {
+     for (Impl::Found& item : impl_->found) {
+         if (item.entry.manifest.id != id) continue;
+-        impl_->unload(item);
++        impl_->unload(item, kShutdownReload);
+         item.entry.enabled = true;  // (Reload means: load it now)
+         const bool loaded = impl_->load(item);
+         impl_->refresh();
+--- a/src/mods/wasm/module_file.cpp	2027-01-02 14:08:23.089594123 +0200
++++ b/src/mods/wasm/module_file.cpp	2027-01-02 14:08:13.085501073 +0200
+@@ -224,7 +224,7 @@
+                     break;
+                 }
+             }
+-            if (!known) return "it imports falcon." + entry.name + ", which this client does not have";
++            if (!known) return "it imports falcon." + entry.name + ", which this client does not have (this build is older than the mod: update Falcon)";
+             continue;
+         }
+         const char* kind = entry.kind == 0 ? "function" : entry.kind == 1 ? "table" : entry.kind == 2 ? "memory" : "global";
+--- a/src/game/game_session_mods.cpp	2027-01-02 14:08:23.081594049 +0200
++++ b/src/game/game_session_mods.cpp	2027-01-02 14:08:13.085501073 +0200
+@@ -432,6 +432,14 @@
+     bridge.chat = [this](const std::string& text) { addChatMessage(text); };
+     bridge.playSound = [this](const std::string& event, float volume, float pitch) { services_.sounds.play(event, SoundSource::Players, volume, pitch); };
+     bridge.keyDown = [this](int key) { return window_.keyDown(key); };
++    bridge.frameNumber = [this](int which) -> float {
++        switch (which) {
++            case wasm::kFrameFps: return static_cast<float>(fps());
++            case wasm::kFrameMillis: return static_cast<float>(frameMillis());
++            case wasm::kFrameGpuMillis: return static_cast<float>(renderer_.gpuMillis());
++            default: return -1.0f;
++        }
++    };
+     bridge.playerNumber = [this](int which) -> float {
+         const ModPlayer player = modPlayer();
+         switch (which) {
+--- a/docs/mods/api-reference.md	2027-01-02 14:08:23.037593643 +0200
++++ b/docs/mods/api-reference.md	2027-01-02 14:08:18.541551959 +0200
+@@ -5,7 +5,7 @@
+ 
+ ## Conventions
+ 
+-- **Every function returns `i32`**, except `player_number`, `entity_number`, `display_number` and `config_get_number`, which return `f32`. A negative value is a status
++- **Every function returns `i32`**, except `player_number`, `frame_number`, `entity_number`, `display_number` and `config_get_number`, which return `f32`. A negative value is a status
+   ([below](#status-codes)); the rest are values (handles, lengths, counts, flags).
+ - **A string from the mod** is a pointer and a length into the mod's own linear memory (`ptr`, `len`), not NUL-terminated. The pointer is checked against the module's
+   memory before a byte is read; outside it is `-2` and nothing is read.
+@@ -225,6 +225,15 @@
+ - **The caps are refused whole**: a fill over 32768 blocks, an explosion over a power of 16 (four TNT), a ray over 64 blocks. A mod also has one allowance of block
+   writes per game tick (`SandboxLimits::maxWorldWritesPerTick`, 32768): a call that would go past it is `-4`.
+ 
++## The frame - no permission
++
++| Function | Signature | What it does |
++|---|---|---|
++| `frame_number` | `f(i)` | `which`: 0 frames a second (over the last second), 1 the last frame's time in milliseconds, 2 the last frame's time on the GPU in milliseconds. `-1` before the first frame has been drawn, and for a `which` this build does not know |
++
++A mod that only draws a HUD reads this without asking for anything: the frame rate says nothing about the player. Draw from `kEventFrame`, not from `kEventTick`
++(events.md), and a counter that only needs to change once a second can keep its own clock between frames.
++
+ ## The player - permission `player`
+ 
+ | Function | Signature | What it does |
+--- a/docs/mods/events.md	2027-01-02 14:08:23.037593643 +0200
++++ b/docs/mods/events.md	2027-01-02 14:08:18.541551959 +0200
+@@ -38,6 +38,7 @@
+ | `kEventEntityAttacked` | 20 | the entity's id | its tag | 3 what the player's blow would do (hundredths) | 5 what the mod calls it | `entities` |
+ | `kEventEntityDeath` | 21 | the entity's id | its tag | 6 what killed it | 5 what the mod calls it | `entities` |
+ | `kEventExplosion` | 22 | 0 | 0 | 0 x, 1 y, 2 z, 5 the power (hundredths), 3 the blocks it destroyed | - | `events` |
++| `kEventShutdown` | 39 | why (0 the client is closing, 1 reloaded, 2 switched off) | 0 | - | - | none |
+ 
+ ## What each one means
+ 
+@@ -162,6 +163,10 @@
+ function the mod calls answers `FALCON_E_BUDGET`, so a mod that tries to work through the API cannot hold the frame. [sandbox.md](sandbox.md) says plainly what happens
+ if a mod spins without calling anything at all.
+ 
++**`kEventShutdown`** - once, just before the module is unloaded: the client is closing, the player reloaded the mod, or the player switched it off. Save anything that is
++not in the config here (a `config_set_*` is written anyway). It is not delivered to a mod that trapped, to one that was refused at load, or to one the sandbox disabled:
++that is the state in which calling it again is a bad idea. A module without the export simply never hears of it.
++
+ `kEventModEntityTick` is the exception to "one budget each": **all of a mod's entity ticks in one game tick share 4 ms** (`SandboxLimits::entityTickBudgetMillis`),
+ and once it is spent the rest of that tick's entity ticks are not delivered at all. A thousand entities therefore cost a thousand events but the same 4 ms, not
+ two seconds; a mod that needs to do more per entity does less per tick (an entity that only moves when its own clock says so). `kEventEntityTick` shares one budget of
