@@ -1,0 +1,135 @@
+--- a/include/falcon/game/game_options.hpp	2027-01-02 14:10:46.582926704 +0200
++++ b/include/falcon/game/game_options.hpp	2027-01-02 14:23:13.223563681 +0200
+@@ -121,6 +121,9 @@
+     int exclusiveFullscreenMode = -1;     // index into the monitor's video modes; -1 = the current one
+     double gamma = 0.5;                   // "Brightness"
+     GraphicsApi graphicsApi = GraphicsApi::OpenGL;  // "Graphics API"; kept as "graphicsBackend:opengl" (the old "graphicsApi" number is still read)
++    // "Resolution Scale": the world's pixels as a percentage of the window's, 25..100. The world draws into a picture of its own at
++    // that size and it is upscaled onto the window before the GUI, so the HUD stays sharp; 100 draws straight to the window.
++    int resolutionScale = 100;
+ 
+     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----
+     GraphicsPreset graphicsPreset = GraphicsPreset::Fancy;
+--- a/src/vulkan/gl_textures.cpp	2027-01-02 14:10:46.630927149 +0200
++++ b/src/vulkan/gl_textures.cpp	2027-01-02 14:23:13.223563681 +0200
+@@ -691,11 +691,21 @@
+     const VkImageAspectFlags aspect = depth ? core().depthAspect : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT};
+     transitionImage(cb, a.image, aspect, *a.valid ? *a.layout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+     transitionImage(cb, b.image, aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+-    VkImageCopy region{};
+-    region.srcSubresource = {aspect, 0, 0, 1};
+-    region.dstSubresource = {aspect, 0, 0, 1};
+-    region.extent = {std::min(from.width, to.width), std::min(from.height, to.height), 1};
+-    api::vkCmdCopyImage(cb, a.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++    if (from.width != to.width || from.height != to.height) {
++        // Different sizes: the picture is scaled onto the target (the resolution scale's upscale), which a copy cannot do.
++        VkImageBlit scaled{};
++        scaled.srcSubresource = {aspect, 0, 0, 1};
++        scaled.srcOffsets[1] = {static_cast<std::int32_t>(from.width), static_cast<std::int32_t>(from.height), 1};
++        scaled.dstSubresource = {aspect, 0, 0, 1};
++        scaled.dstOffsets[1] = {static_cast<std::int32_t>(to.width), static_cast<std::int32_t>(to.height), 1};
++        api::vkCmdBlitImage(cb, a.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &scaled, VK_FILTER_LINEAR);
++    } else {
++        VkImageCopy region{};
++        region.srcSubresource = {aspect, 0, 0, 1};
++        region.dstSubresource = {aspect, 0, 0, 1};
++        region.extent = {std::min(from.width, to.width), std::min(from.height, to.height), 1};
++        api::vkCmdCopyImage(cb, a.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++    }
+     const VkImageLayout after = from.isBackbuffer ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+     transitionImage(cb, a.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after);
+     *a.layout = after;
+--- a/src/client.cpp	2027-01-02 14:10:46.718927965 +0200
++++ b/src/client.cpp	2027-01-02 14:23:25.487677522 +0200
+@@ -534,6 +534,10 @@
+     // display) came out 1080x1061 that way. The frames are therefore drawn into a framebuffer of the size asked for and read
+     // from that, so the window's size stops mattering. OpenGL only: the Vulkan emulation's framebuffers carry no depth buffer.
+     unsigned recordFbo = 0;
++    // The world's own picture when the resolution scale is below 100: colour and depth at the scaled size, upscaled onto the
++    // window before the GUI draws, so the HUD and the menus stay sharp at any scale. Made when the scale or the window changes.
++    unsigned worldFbo = 0, worldColor = 0, worldDepth = 0;
++    int worldWidth = 0, worldHeight = 0;
+     unsigned recordColor = 0;
+     unsigned recordDepth = 0;
+     int recordWidth = 0;
+@@ -574,6 +578,47 @@
+         }
+     }
+ 
++    // The world's picture at the resolution scale's size. False when it cannot be made (the world then draws at the window's size).
++    const auto ensureWorldTarget = [&](int width, int height) {
++        if (worldFbo != 0 && worldWidth == width && worldHeight == height) return true;
++        const auto drop = [&] {
++            if (worldFbo != 0) gl::DeleteFramebuffers(1, &worldFbo);
++            if (worldColor != 0) gl::DeleteTextures(1, &worldColor);
++            if (worldDepth != 0) gl::DeleteTextures(1, &worldDepth);
++            worldFbo = worldColor = worldDepth = 0;
++            worldWidth = worldHeight = 0;
++        };
++        drop();
++        constexpr gl::GLenum kDepth24Stencil8 = 0x88F0;        // GL_DEPTH24_STENCIL8
++        constexpr gl::GLenum kUnsignedInt248 = 0x84FA;         // GL_UNSIGNED_INT_24_8
++        constexpr gl::GLenum kDepthStencilAttachment = 0x821A;  // GL_DEPTH_STENCIL_ATTACHMENT
++        gl::GenTextures(1, &worldColor);
++        gl::BindTexture(gl::TEXTURE_2D, worldColor);
++        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), width, height, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
++        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
++        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
++        gl::GenTextures(1, &worldDepth);
++        gl::BindTexture(gl::TEXTURE_2D, worldDepth);
++        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(kDepth24Stencil8), width, height, 0, kDepthStencil, kUnsignedInt248, nullptr);
++        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::NEAREST));
++        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::NEAREST));
++        gl::BindTexture(gl::TEXTURE_2D, 0);
++        gl::GenFramebuffers(1, &worldFbo);
++        gl::BindFramebuffer(gl::FRAMEBUFFER, worldFbo);
++        gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, worldColor, 0);
++        gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDepthStencilAttachment, gl::TEXTURE_2D, worldDepth, 0);
++        const unsigned status = gl::CheckFramebufferStatus(gl::FRAMEBUFFER);
++        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
++        if (status != gl::FRAMEBUFFER_COMPLETE) {
++            falcon::log::warn("scale", "a %dx%d picture for the world is not complete here (%#x): the world draws at the window's size", width, height, status);
++            drop();
++            return false;
++        }
++        worldWidth = width;
++        worldHeight = height;
++        return true;
++    };
++
+     {
+         int ww = 0;
+         int wh = 0;
+@@ -1916,12 +1961,30 @@
+             gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
+             gl::Viewport(0, 0, fbW, fbH);
+         }
++        // The resolution scale: the world draws into a picture of its own at a fraction of the window's size, and that picture is
++        // upscaled onto the window before the GUI draws. The GUI, the HUD and the mouse stay in window pixels, so nothing else moves.
++        const int scalePercent = std::clamp(gameOptions.resolutionScale, 25, 100);
++        const int scaledW = std::max(1, (fbW * scalePercent + 50) / 100), scaledH = std::max(1, (fbH * scalePercent + 50) / 100);
++        const bool scaled = scalePercent < 100 && ensureWorldTarget(scaledW, scaledH);
++        if (scaled) {
++            gl::BindFramebuffer(gl::FRAMEBUFFER, worldFbo);
++            gl::Viewport(0, 0, scaledW, scaledH);
++        }
+         gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+-        if (session != nullptr) session->renderWorld(fbW, fbH);
+-        if (shaderFrame) shaderPipeline.finishScene(fbW, fbH, static_cast<float>(millis / 1000.0));
++        if (session != nullptr) session->renderWorld(scaled ? scaledW : fbW, scaled ? scaledH : fbH);
++        if (shaderFrame) shaderPipeline.finishScene(scaled ? scaledW : fbW, scaled ? scaledH : fbH, static_cast<float>(millis / 1000.0));
++        if (scaled) {  // the world's picture onto the window's, at the window's size, before the GUI draws over it
++            const unsigned target = recordFbo != 0 ? recordFbo : 0;
++            gl::BindFramebuffer(0x8CA8, worldFbo);  // GL_READ_FRAMEBUFFER: the world's picture
++            gl::BindFramebuffer(0x8CA9, target);    // GL_DRAW_FRAMEBUFFER: the window's (or the recording one)
++            gl::BlitFramebuffer(0, 0, scaledW, scaledH, 0, 0, fbW, fbH, gl::COLOR_BUFFER_BIT, gl::LINEAR);
++        }
+         if (recordFbo != 0) {  // (a pack's finishScene puts its picture on the window: the HUD of the frame has to land in the same picture as the world)
+             gl::BindFramebuffer(gl::FRAMEBUFFER, recordFbo);
+             gl::Viewport(0, 0, fbW, fbH);
++        } else if (scaled) {
++            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
++            gl::Viewport(0, 0, fbW, fbH);
+         }
+         markPhase(kFrameDraw);
+         guiRenderer.begin(fbW, fbH, guiScale);
