@@ -34,6 +34,8 @@ ls -l server.jar
 echo "eula=true" > eula.txt
 {
   echo "online-mode=false"
+  echo "white-list=false"
+  echo "enforce-whitelist=false"
   echo "level-type=minecraft:flat"
   echo "spawn-protection=0"
   echo "max-players=5"
