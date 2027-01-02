@@ -1,0 +1,65 @@
+diff --git a/include/falcon/render/world_renderer.hpp b/include/falcon/render/world_renderer.hpp
+index 9061a52..200bb1b 100644
+--- a/include/falcon/render/world_renderer.hpp
++++ b/include/falcon/render/world_renderer.hpp
+@@ -650,6 +650,7 @@ private:
+     // ids; the common 20-byte vertex has no room for it. It follows the arena's allocation and compaction exactly.
+     gl::GLuint idArenaBuffer_ = 0;
+     gl::GLuint stagingBuffer_ = 0;  // new meshes are written here and copied into the arena by the GPU, so the CPU never waits for draws that use the arena
++    gl::GLuint idStagingBuffer_ = 0;  // the same for the pack's block-id stream: it goes in by a GPU copy too, not by a write the frames in flight have to wait for
+     std::size_t arenaCapacity_ = 0;  // vertices the buffer holds
+     std::size_t arenaUsed_ = 0;      // bump pointer (vertices), including dead space
+     std::size_t arenaDead_ = 0;      // freed vertices not yet reclaimed by a compaction
+diff --git a/src/game/falcon_extras_screen.cpp b/src/game/falcon_extras_screen.cpp
+index 1ea5ecb..69ab681 100644
+--- a/src/game/falcon_extras_screen.cpp
++++ b/src/game/falcon_extras_screen.cpp
+@@ -96,12 +96,19 @@ void FalconExtrasScreen::init() {
+     keyButton_ = &addWidget<KeyButton>();
+     keyButton_->x = controlX_;
+     keyButton_->y = top_ + 12;
+-    keyButton_->width = controlWidth;
++    keyButton_->width = controlWidth - 28;  // (the last 26 and the gap beside it are the Off button)
+     keyButton_->height = 20;
+     keyButton_->tooltip =
+         "The key the view zooms with, held.\nUnbound until you pick one: click it, then press a key (or click a mouse button).\nWhile it is held the wheel zooms further or back, "
+         "2x to 10x, and the far LODs the view looks at are made into real chunks, the way a spyglass does.";
+     keyButton_->onPress = [this] { waiting_ = true; };
++    // A way to stop the zoom without a keyboard: clearing the key needs Escape, and a phone has none, so the row gets a button of
++    // its own. Picking a key afterwards is the same click on the key button as before.
++    Button& zoomOff = addButton("Off", {controlX_ + controlWidth - 26, top_ + 12, 26, 20}, [this] {
++        bindings().set(keyMappingIndex(kZoomMapping), KeyId::unbound());
++        waiting_ = false;
++    });
++    zoomOff.tooltip = "Clears the zoom key: nothing zooms until you pick a key again. Click the key button to pick one.";
+ 
+     const int reachTop = top_ + 36;
+     addLabel("Zoom Reach", leftX_ + kPad, reachTop + 1);
+diff --git a/src/render/world_renderer.cpp b/src/render/world_renderer.cpp
+index f7ac83c..65431ec 100644
+--- a/src/render/world_renderer.cpp
++++ b/src/render/world_renderer.cpp
+@@ -714,6 +714,7 @@ WorldRenderer::~WorldRenderer() {
+     for (auto& [key, section] : sections_) destroySection(section);
+     gl::DeleteBuffers(1, &arenaBuffer_);
+     if (stagingBuffer_ != 0) gl::DeleteBuffers(1, &stagingBuffer_);
++    if (idStagingBuffer_ != 0) gl::DeleteBuffers(1, &idStagingBuffer_);
+     gl::DeleteVertexArrays(1, &arenaVao_);
+     gl::DeleteBuffers(1, &indexBuffer_);
+     gl::DeleteVertexArrays(1, &emptyVao_);
+@@ -1514,8 +1515,13 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
+             setupArenaVao();
+         }
+         gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
+-        gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(s.arenaBase * sizeof(std::uint16_t)), static_cast<gl::GLsizeiptr>(result.entityIds.size() * sizeof(std::uint16_t)),
+-                          result.entityIds.data());
++        // The ids go the way the vertices do: through a staging buffer the GPU copies in, instead of a write straight into the arena
++        // that the frames still drawing from it have to be waited for first. On a phone's driver that direct write is a stall.
++        const auto idBytes = static_cast<gl::GLsizeiptr>(result.entityIds.size() * sizeof(std::uint16_t));
++        if (idStagingBuffer_ == 0) gl::GenBuffers(1, &idStagingBuffer_);
++        gl::BindBuffer(gl::COPY_READ_BUFFER, idStagingBuffer_);
++        gl::BufferData(gl::COPY_READ_BUFFER, idBytes, result.entityIds.data(), gl::STREAM_DRAW);
++        gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::ARRAY_BUFFER, 0, static_cast<gl::GLintptr>(s.arenaBase * sizeof(std::uint16_t)), idBytes);
+     }
+     s.opaqueVertices = result.opaqueVertices;
+     s.cutoutVertices = result.cutoutVertices;
