@@ -1,0 +1,47 @@
+diff --git a/include/falcon/gfx/iris_pipeline.hpp b/include/falcon/gfx/iris_pipeline.hpp
+index c2c09f4..72476ae 100644
+--- a/include/falcon/gfx/iris_pipeline.hpp
++++ b/include/falcon/gfx/iris_pipeline.hpp
+@@ -307,6 +307,7 @@ private:
+         std::map<int, IrisBlendFactors> blendFactors;  // the GL blend factors of that line
+         float alphaTest = 0.1f;
+         bool alphaTestOff = false;
++        bool discards = false;  // the program's source throws fragments away: what the pass leaves unwritten must keep its contents
+         bool srgb = false;          // the program's //sRGB (its outputs are sRGB-encoded)
+         int entityId = -1;          // what gbuffers_entities' `entityId` is for this run
+         int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
+diff --git a/src/gfx/iris_pipeline.cpp b/src/gfx/iris_pipeline.cpp
+index 227cbe9..d6a5f89 100644
+--- a/src/gfx/iris_pipeline.cpp
++++ b/src/gfx/iris_pipeline.cpp
+@@ -444,6 +444,9 @@ gl::GLint IrisPipeline::uniform(const Pass& pass, std::string_view name) const {
+ // What a program says about itself in its source: mipmapped buffers, depth-compared shadow maps, 3D samplers.
+ void IrisPipeline::scanSource(Pass& pass, const std::string& text) {
+     const std::string* source = &text;
++    // A pass that discards leaves parts of its target unwritten, so the target's contents must still be there for it: the renderer
++    // may not throw them away for such a pass. (The word in a comment costs the pass the saving, which is the right way round.)
++    if (source->find("discard") != std::string::npos) pass.discards = true;
+     for (int i = 0; i < 16; ++i) {
+             std::size_t at = source->find("colortex" + std::to_string(i) + "MipmapEnabled");
+             if (at == std::string::npos && i < 8) at = source->find(std::string(kOldNames[i]) + "MipmapEnabled");
+@@ -1619,9 +1622,6 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow)
+ }
+ 
+ void IrisPipeline::drawFullscreen() {
+-    // One quad over the whole target: what the attachments hold now is not wanted, so the renderer may discard it rather than load
+-    // it. (A pack's screen passes write the alt texture of a ping-pong pair, so there is nothing of its own in there to keep either.)
+-    if (gl::DiscardAttachmentContents != nullptr) gl::DiscardAttachmentContents();
+     gl::BindVertexArray(emptyVao_);
+     gl::DrawArrays(gl::TRIANGLES, 0, 3);
+     gl::BindVertexArray(0);
+@@ -1806,6 +1806,10 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
+     mipmaps(false);
+     bindTextures(pass);  // (after the mipmaps: making them binds each buffer to whichever unit is current)
+     bindImages(pass);
++    // One quad over the whole target, and nothing in the program throws a fragment away: what the attachments hold now is not wanted,
++    // so the renderer may discard it rather than load it. (A pack's screen passes write the alt texture of a ping-pong pair, so there
++    // is nothing of its own in there to keep either. A pass that discards keeps its load: see scanSource.)
++    if (!pass.discards && gl::DiscardAttachmentContents != nullptr) gl::DiscardAttachmentContents();
+     beginTiming(pass.timing);
+     drawFullscreen();
+     endTiming(pass.timing);
