@@ -1,0 +1,146 @@
+--- a/include/falcon/game/options_video_screens.hpp	2027-01-02 13:33:38.304401683 +0200
++++ b/include/falcon/game/options_video_screens.hpp	2027-01-02 13:33:30.088327197 +0200
+@@ -106,6 +106,7 @@
+     // last frame so a press and a drag can find them.
+     std::vector<ShaderPage> settingsPages_;
+     int settingsPage_ = 0;
++    std::vector<int> settingsTrail_;        // the pages walked to get here, so Back goes up one level (the pack nests them)
+     std::vector<std::pair<std::string, Rect>> settingsSliders_;
+     std::string settingsDragging_;
+     int settingsListLength_ = 0;
+--- a/src/game/options_video_screens.cpp	2027-01-02 13:33:38.308401719 +0200
++++ b/src/game/options_video_screens.cpp	2027-01-02 13:33:30.088327197 +0200
+@@ -1220,6 +1220,7 @@
+     settingsShowAll_ = list.shown.empty();
+     settingsPages_ = list.pages;
+     settingsPage_ = 0;
++    settingsTrail_.clear();
+     settingsDragging_.clear();
+     if (settings_.empty()) {
+         shaderNote_ = pack->name + " has no settings.";
+@@ -1388,6 +1389,11 @@
+         g.text(ellipsize(font(), option->label, cellW - 84), static_cast<float>(x + 8), static_cast<float>(y + 6),
+                value == option->value ? kWhite : 0xFFFFD27Fu);
+         ShaderCard rowCard;
++        if (option->choices.size() < 2 && !option->slider) {  // a line with no value list is a plain row, not a cycler
++            if (whole && !option->comment.empty()) g.setTooltip(option->comment, mouseX, mouseY, x, y, cellW, 20);
++            shaderCards_.push_back(std::move(rowCard));
++            continue;
++        }
+         if (option->slider && option->choices.size() > 1) {
+             const Rect bar{x + cellW - 74, y + 4, 66, 12};
+             g.fill(bar.x, bar.y, bar.x + bar.width, bar.y + bar.height, withAlpha(kBlack, 0.6f));
+@@ -1817,20 +1823,23 @@
+                         }
+                         break;
+                     }
+-                    case 12:  // Back on a sub-page: up to the pack's root page
+-                        settingsPage_ = 0;
++                    case 12:  // Back on a sub-page: one level up (the pack nests pages two deep and more)
++                        settingsPage_ = settingsTrail_.empty() ? 0 : settingsTrail_.back();
++                        if (!settingsTrail_.empty()) settingsTrail_.pop_back();
+                         shaderScroll_ = 0.0f;
+                         break;
+                     case 13:  // the page arrow, left
+                     case 14: {  // and right: the pack's pages, wrapping
+                         const int count = static_cast<int>(settingsPages_.size());
+                         if (count > 1) settingsPage_ = ((settingsPage_ + (shaderButton.action == 14 ? 1 : count - 1)) % count);
++                        settingsTrail_.clear();
+                         shaderScroll_ = 0.0f;
+                         break;
+                     }
+                     case 15: {  // a sub-page's button opens its page
+                         for (std::size_t pageIndex = 0; pageIndex < settingsPages_.size(); ++pageIndex) {
+                             if (settingsPages_[pageIndex].name != shaderButton.id) continue;
++                            if (settingsPage_ != static_cast<int>(pageIndex)) settingsTrail_.push_back(settingsPage_);
+                             settingsPage_ = static_cast<int>(pageIndex);
+                             shaderScroll_ = 0.0f;
+                             break;
+--- a/src/shaderpacks/shader_options.cpp	2027-01-02 13:33:38.308401719 +0200
++++ b/src/shaderpacks/shader_options.cpp	2027-01-02 13:33:30.088327197 +0200
+@@ -161,13 +161,26 @@
+             if (eq == std::string::npos) continue;
+             std::string name = line.substr(first + 8, eq - (first + 8));
+             while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r')) name.pop_back();
+-            if (name.empty() || name == "comment") continue;
++            if (name.empty() || name == "comment" || name.find('.') != std::string::npos) continue;
+             std::vector<std::pair<std::string, std::string>> values;
+             std::istringstream tokens(line.substr(eq + 1));
+             bool valid = true;
+-            for (std::string item; tokens >> item;) {
++            for (std::string item; tokens >> item;) {  // (split on any whitespace: the pack's lines carry double spaces)
++                bool off = false;
++                if (!item.empty() && item.front() == '!') {  // `!NAME` switches a switch off, as Iris reads it
++                    off = true;
++                    item.erase(0, 1);
++                }
++                if (item.empty()) {
++                    valid = false;
++                    break;
++                }
+                 const std::size_t assign = item.find('=');
+-                if (assign == std::string::npos || assign == 0 || assign + 1 >= item.size()) {
++                if (assign == std::string::npos) {  // a bare name switches a switch on
++                    values.emplace_back(item, off ? "false" : "true");
++                    continue;
++                }
++                if (assign == 0 || assign + 1 >= item.size()) {
+                     valid = false;
+                     break;
+                 }
+@@ -184,9 +197,10 @@
+         std::istringstream in(text);
+         for (std::string source; std::getline(in, source);) {
+             const Line line = optionLine(source);
+-            if (!line.found || seen.count(line.name) != 0) continue;
++            if (seen.count(line.name) != 0) continue;
++            if (!line.found && listed.count(line.name) == 0) continue;  // (a value no screen names and no list offers)
+             const bool toggle = !line.isConst && line.valueTo == 0;
+-            if (toggle && (asked.count(line.name) == 0 || guards.count(line.name) != 0)) continue;
++            if (toggle && (asked.count(line.name) == 0 || guards.count(line.name) != 0) && listed.count(line.name) == 0) continue;
+             seen.insert(line.name);
+             ShaderOption option;
+             option.name = line.name;
+@@ -197,7 +211,9 @@
+             } else {
+                 option.value = source.substr(line.valueFrom, line.valueTo - line.valueFrom);
+                 option.choices = line.choices;
+-                if (std::find(option.choices.begin(), option.choices.end(), option.value) == option.choices.end()) option.choices.insert(option.choices.begin(), option.value);
++                if (!option.choices.empty() && std::find(option.choices.begin(), option.choices.end(), option.value) == option.choices.end()) {
++                    option.choices.insert(option.choices.begin(), option.value);
++                }
+             }
+             const auto label = words.find("option." + line.name);
+             option.label = label != words.end() ? plain(label->second) : line.name;
+@@ -228,6 +244,7 @@
+             list.pages.push_back(std::move(made));
+             return list.pages.back();
+         };
++        page("");  // (the root page is page 0 even before `screen =` is read: `screen.columns` may come first)
+         // A trailing backslash continues the line (shaders.properties uses it for long screen lists).
+         std::string joined;
+         {
+@@ -269,6 +286,10 @@
+             }
+             if (key.size() <= 7) continue;
+             std::string rest = key.substr(7);
++            if (rest == "columns") {  // `screen.columns` is the root page's own column count
++                page("").columns = std::max(1, std::atoi(value.c_str()));
++                continue;
++            }
+             if (rest.size() > 8 && rest.compare(rest.size() - 8, 8, ".columns") == 0) {
+                 page(rest.substr(0, rest.size() - 8)).columns = std::max(1, std::atoi(value.c_str()));
+                 continue;
+@@ -302,10 +323,8 @@
+                 written.items = std::move(items);
+             }
+         }
+-        if (list.pages.empty()) {  // (a pack with no screen lines: one page of everything it declares)
+-            ShaderPage root;
+-            for (const ShaderOption& option : list.all) root.items.push_back(option.name);
+-            list.pages.push_back(std::move(root));
++        if (list.pages.size() == 1 && list.pages[0].items.empty()) {  // (a pack with no screen lines: one page of everything)
++            for (const ShaderOption& option : list.all) list.pages[0].items.push_back(option.name);
+         }
+     }
+     for (ShaderOption& option : list.all) option.slider = sliderNames.count(option.name) != 0;
