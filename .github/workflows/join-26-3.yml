@@ -1,0 +1,81 @@
+# Builds the desktop client from the pinned upstream commit with this repository's patches applied, starts a
+# vanilla 26.3 server in offline mode, and joins it. The pass condition is the server's own log showing the login.
+name: Join a 26.3 server with the desktop client
+
+on:
+  push:
+    branches: [ci/join-26-3]
+    paths:
+      - 'patches/**'
+      - 'overlay/**'
+      - '.ci/**'
+      - '.github/workflows/join-26-3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPOSITORY: itarqos5/Falcon
+  UPSTREAM_COMMIT: e48d869fb7fcda53186168314d84de04cc4d42f6
+
+jobs:
+  join:
+    name: join a 26.3 server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: This repository (the offline layer)
+        uses: actions/checkout@v4
+
+      - name: Falcon (upstream, at the pinned commit)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          path: upstream
+
+      - name: Apply the offline layer
+        run: |
+          for patch in patches/*.patch; do git -C upstream apply "$GITHUB_WORKSPACE/$patch"; done
+          cp overlay/android/AndroidManifest.xml upstream/android/AndroidManifest.xml
+          cp overlay/android/java/xyz/literaluu/falcon/*.java upstream/android/java/xyz/literaluu/falcon/
+          git -C upstream status --short | head -50
+
+      - name: What the desktop build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config unzip xvfb \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libglu1-mesa-dev mesa-utils wayland-protocols libwayland-dev libwayland-bin \
+            libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Configure
+        run: |
+          cmake -S upstream -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFALCON_WASM_MODS=ON \
+            -DFALCON_CCACHE=OFF
+
+      - name: Build the client
+        run: cmake --build build -j"$(nproc)" --target Falcon
+
+      - name: What was built
+        run: ls -l build/Falcon
+
+      - name: Start a 26.3 server and join it
+        run: bash .ci/join-test.sh
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: join-logs
+          path: |
+            client.log
+            server/server.log
