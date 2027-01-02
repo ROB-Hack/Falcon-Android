@@ -1,0 +1,128 @@
+diff --git a/include/falcon/render/world_renderer.hpp b/include/falcon/render/world_renderer.hpp
+index 56eff87..9061a52 100644
+--- a/include/falcon/render/world_renderer.hpp
++++ b/include/falcon/render/world_renderer.hpp
+@@ -92,6 +92,11 @@ struct RenderStats {
+     int drawCommands = 0;       // runs of quads drawn (with multi-draw, many commands share one call)
+     bool occlusionCulling = false;
+     bool multiDraw = false;
++    // A shader pack draws the world itself, one section at a time: how many draws that took and how long the main thread spent
++    // submitting each of its three passes (the shadow map, the opaque gbuffers, the water). The pack's path does not go through the
++    // multi-draw one, so without these the debug screen's draw count reads zero while the pack draws everything.
++    int packDraws = 0;
++    double packShadowMs = 0.0, packWorldMs = 0.0, packWaterMs = 0.0;
+ };
+ 
+ // How far around the player (in chunks) chunks are generated and kept, for a render distance: the drawn disk of radius R plus a
+diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
+index 5596a78..d433060 100644
+--- a/src/game/game_session_f3.cpp
++++ b/src/game/game_session_f3.cpp
+@@ -148,6 +148,9 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+         const LodStats lod = renderer_.lodStats();
+         out.lines.push_back(format("Mesh split: lod %.1f  uploads %d", lod.updateMs, s.uploadsThisFrame));
+         out.lines.push_back(format("          queue %d  tiles %d (b %d)", s.jobsWaiting, lod.tilesLoaded, lod.tilesBuilding));
++        // A pack draws the world itself, one section per draw: the count, and what each of its three passes cost the main thread.
++        out.lines.push_back(format("Pack draws: %d  shadow %.1f ms", s.packDraws, s.packShadowMs));
++        out.lines.push_back(format("            world %.1f  water %.1f ms", s.packWorldMs, s.packWaterMs));
+     }
+     for (const std::string& id : DebugEntries::ids()) {  // (the game's order: by name)
+         if (!debugEntryShown(id.c_str())) continue;
+diff --git a/src/render/world_renderer_draw.cpp b/src/render/world_renderer_draw.cpp
+index c72532e..b6a1e08 100644
+--- a/src/render/world_renderer_draw.cpp
++++ b/src/render/world_renderer_draw.cpp
+@@ -467,6 +467,9 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+     std::size_t quads = 0, quadsOpaque = 0, quadsCutout = 0, quadsTranslucent = 0;
+     int drawCalls = 0;
+     int drawCommands = 0;
++    // A pack's own passes draw the world one section at a time: counted here so the debug screen's draw line is not a zero while it draws.
++    int packSectionDraws = 0;
++    double packShadowMs = 0.0, packWorldMs = 0.0, packWaterMs = 0.0;
+     // A section's quads are kept in order of the way they face, and the directions that turn away from the camera are not drawn: the
+     // camera sees the east side of a quad only from the east of its plane, and so on (with a block of margin for plants that are
+     // shifted and quads that sit inside their block). Back faces were thrown away after the vertex work before; now they cost nothing.
+@@ -539,11 +542,13 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+             iris_->setChunkOffset(v.ox, v.oy, v.oz);
+             if (translucent) {
+                 if (v.section->translucentVertices == 0) return;
++                ++packSectionDraws;
+                 drawArenaElements(v.section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices, arenaBuffer_);
+                 return;
+             }
+             const int vertices = v.section->opaqueVertices + v.section->cutoutVertices - hiddenPlants(v);
+             if (vertices == 0) return;
++            ++packSectionDraws;
+             drawArenaElements(static_cast<gl::GLsizei>(vertices / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase), arenaBuffer_);
+         };
+ 
+@@ -553,6 +558,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+         // view frustum, occlusion and the fog, so a tree or hill out of view (or hidden behind
+         // another one) would stop casting its shadow, and moving the camera would change the
+         // shadows on the terrain still in view. sections_ is every section that has a mesh.
++        const auto packShadowStarted = std::chrono::steady_clock::now();
+         iris_->beginShadow();
+         if (iris_->useShadow(false)) {
+             const auto shadowOffset = [&](const SectionKey& key, float& ox, float& oy, float& oz) {
+@@ -566,6 +572,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+                 float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+                 if (!shadowOffset(key, ox, oy, oz)) continue;
+                 iris_->setChunkOffset(ox, oy, oz);
++                ++packSectionDraws;
+                 drawArenaElements(static_cast<gl::GLsizei>((section.opaqueVertices + section.cutoutVertices) / 4 * 6),
+                                   static_cast<gl::GLint>(section.arenaBase), arenaBuffer_);
+             }
+@@ -576,6 +583,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+                     float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+                     if (!shadowOffset(key, ox, oy, oz)) continue;
+                     iris_->setChunkOffset(ox, oy, oz);
++                    ++packSectionDraws;
+                     drawArenaElements(static_cast<gl::GLsizei>(section.translucentVertices / 4 * 6),
+                                       static_cast<gl::GLint>(section.arenaBase + section.opaqueVertices + section.cutoutVertices),
+                                       arenaBuffer_);
+@@ -583,6 +591,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+             }
+         }
+         iris_->endShadow();
++        packShadowMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - packShadowStarted).count();
+ 
+         // The picture: colortex0 and the scene depth, through gbuffers_terrain and gbuffers_water.
+         iris_->beginGeometry(framebufferWidth, framebufferHeight,
+@@ -597,7 +606,11 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+         gl::Disable(gl::BLEND);
+         gl::Enable(gl::CULL_FACE);
+         gl::CullFace(gl::BACK);
+-        for (const VisibleSection& v : visible_) drawSection(v, false);
++        {
++            const auto packWorldStarted = std::chrono::steady_clock::now();
++            for (const VisibleSection& v : visible_) drawSection(v, false);
++            packWorldMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - packWorldStarted).count();
++        }
+         // The far terrain, through the same programs and into the same depth: after the chunks, with their circle cut out of it, so the
+         // pack lights, fogs and reflects it like any ground. It casts no shadows (the shadow map does not reach it).
+         const auto drawPackLods = [&](bool water) {
+@@ -643,7 +656,9 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+             // depth writes off the two were equal and the water surface vanished (only the deferred
+             // caustics on the blocks underneath remained).
+             gl::DepthMask(gl::TRUE_);
++            const auto packWaterStarted = std::chrono::steady_clock::now();
+             for (const VisibleSection* v : translucentOrder_) drawSection(*v, true);
++            packWaterMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - packWaterStarted).count();
+         }
+         iris_->endGeometry();
+         checkWorldGl("iris endGeometry");
+@@ -1082,8 +1097,12 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
+         }
+     }
+     stats_.sectionsDrawn = static_cast<int>(visible_.size());
+-    stats_.drawCalls = drawCalls;
+-    stats_.drawCommands = drawCommands;
++    stats_.drawCalls = drawCalls + packSectionDraws;  // (a pack's terrain is drawn by its own pass: its draws are counted here too)
++    stats_.drawCommands = drawCommands + packSectionDraws;
++    stats_.packDraws = packSectionDraws;
++    stats_.packShadowMs = packShadowMs;
++    stats_.packWorldMs = packWorldMs;
++    stats_.packWaterMs = packWaterMs;
+     stats_.occlusionCulling = occlusionNow;
+     stats_.multiDraw = useMultiDraw_;
+     stats_.quadsDrawn = quads;
