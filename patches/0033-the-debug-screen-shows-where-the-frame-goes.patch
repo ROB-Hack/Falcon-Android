@@ -1,0 +1,149 @@
+diff --git a/include/falcon/game/frame_stats.hpp b/include/falcon/game/frame_stats.hpp
+index df8d8e0..eb1de93 100644
+--- a/include/falcon/game/frame_stats.hpp
++++ b/include/falcon/game/frame_stats.hpp
+@@ -14,10 +14,27 @@ namespace falcon {
+ // The four stretches a frame is cut into, in the order they happen. Presenting is whatever is left of the frame: waiting for the display (vsync) or for the
+ // frame rate cap, which is where the time of a frame that is fast enough goes, and all of a capped frame's. A frame's total is measured from one frame's start to
+ // the next's, so it is what the player feels.
+-enum FramePhase : int { kFrameUpdate = 0, kFrameDraw = 1, kFrameGui = 2, kFramePresent = 3, kFramePhaseCount = 4 };
++enum FramePhase : int { kFrameUpdate = 0, kFrameMesh = 1, kFrameDraw = 2, kFrameGui = 3, kFramePresent = 4, kFramePhaseCount = 5 };
+ 
+-inline constexpr const char* kFramePhaseNames[kFramePhaseCount] = {"World update (chunks, LODs, ticks)", "World draw (sky, chunks, LODs, entities)", "HUD & menus",
+-                                                                   "Waiting for the display"};
++inline constexpr const char* kFramePhaseNames[kFramePhaseCount] = {"World update (ticks, entities, lighting)", "Chunk mesh build & upload (workers and the GPU)",
++                                                                   "World draw (sky, chunks, LODs, entities)", "HUD & menus", "Waiting for the display (acquire + present)"};
++
++// The last frame as the main loop measured it, for the debug screen: client.cpp writes it once a frame and the F3 overlay reads
++// it, so what a player screenshots is the frame that was just drawn, not an average. The phases are the same ones the Developer
++// page averages, cut one step finer (the mesh work out of the update, and the swap itself out of the wait for the display).
++struct FrameProfile {
++    double updateMs = 0.0;   // ticks, entities, lighting, and everything else the world's step does
++    double meshMs = 0.0;     // chunk meshes built by the workers and uploaded to the GPU
++    double drawMs = 0.0;     // the world's submission: every GL call, which on Vulkan is the translation as well
++    double guiMs = 0.0;      // HUD and menus
++    double presentMs = 0.0;  // swapBuffers: waiting for the swapchain and presenting
++    double totalMs = 0.0;    // frame start to frame start, which is what the player feels
++};
++
++inline FrameProfile& frameProfile() {
++    static FrameProfile profile;
++    return profile;
++}
+ 
+ using FramePhaseTimes = std::array<double, kFramePhaseCount>;
+ 
+diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
+index 49028f8..55cdca0 100644
+--- a/include/falcon/game/game_session.hpp
++++ b/include/falcon/game/game_session.hpp
+@@ -231,6 +231,9 @@ public:
+         if (benchmark_.running && !benchmark_.frame.empty()) benchmark_.cpu.push_back(static_cast<float>(ms));  // (not the loading and warm-up frames)
+     }
+     // One frame, start to start: how long it took and how much of it went to each task (the Developer page of the video settings reads the last few hundred).
++    // How long the renderer's update took last frame: the chunk meshes the workers finished, taken in and uploaded (the debug
++    // screen shows it apart from the rest of the world's step).
++    [[nodiscard]] double lastMeshMillis() const { return lastMeshMs_; }
+     void noteFrame(double frameMs, const FramePhaseTimes& phases) {
+         frameStats_.record(frameMs, phases);
+         if (benchmark_.running && benchmark_.elapsed > 0.0 && frameMs > 30.0) {
+@@ -1548,6 +1551,7 @@ private:
+         std::size_t slowFrames = 0;  // frames over 30 ms, and where their time went
+         double slowTotal = 0.0;
+         FramePhaseTimes slowPhases{};
++    double lastMeshMs_ = 0.0;  // (the renderer's update, see lastMeshMillis)
+         FramePhaseTimes lastPhases{};
+         std::size_t startRss = 0;
+         std::size_t peakRss = 0;
+diff --git a/src/client.cpp b/src/client.cpp
+index b7e46e3..ec31457 100644
+--- a/src/client.cpp
++++ b/src/client.cpp
+@@ -1714,7 +1714,16 @@ int Client::run() {
+                 quitWorldRequested = true;
+             }
+         }
+-        markPhase(kFrameUpdate);
++        {
++            // The mesh work is inside the world's step (the renderer takes the workers' meshes in and uploads them there), so it is
++            // taken back out of the update's time and stands on its own: on a phone that is where a frame's milliseconds can hide.
++            const auto at = Clock::now();
++            const double since = std::chrono::duration<double, std::milli>(at - phaseMark).count();
++            const double mesh = session != nullptr ? std::min(session->lastMeshMillis(), since) : 0.0;
++            framePhases[static_cast<std::size_t>(kFrameUpdate)] += since - mesh;
++            framePhases[static_cast<std::size_t>(kFrameMesh)] += mesh;
++            phaseMark = at;
++        }
+         if (session != nullptr && session->ready() && !pendingGives.empty()) {  // --give
+             for (const std::string& spec : pendingGives) {
+                 if (!session->giveItem(spec)) falcon::log::line("--give: no item called '%s'\n", spec.c_str());
+@@ -2028,8 +2037,22 @@ int Client::run() {
+             window.show();
+         }
+ #endif
+-        window.swapBuffers();
+-        markPhase(kFramePresent);
++        {
++            const auto beforeSwap = Clock::now();
++            window.swapBuffers();
++            const auto afterSwap = Clock::now();
++            const double swap = std::chrono::duration<double, std::milli>(afterSwap - beforeSwap).count();
++            framePhases[static_cast<std::size_t>(kFramePresent)] += swap;
++            phaseMark = afterSwap;
++            // What the debug screen shows: the frame just drawn, phase by phase, and its total.
++            FrameProfile& profile = frameProfile();
++            profile.updateMs = framePhases[static_cast<std::size_t>(kFrameUpdate)];
++            profile.meshMs = framePhases[static_cast<std::size_t>(kFrameMesh)];
++            profile.drawMs = framePhases[static_cast<std::size_t>(kFrameDraw)];
++            profile.guiMs = framePhases[static_cast<std::size_t>(kFrameGui)];
++            profile.presentMs = framePhases[static_cast<std::size_t>(kFramePresent)];
++            profile.totalMs = frameMillis;
++        }
+         if (session != nullptr) {
+             session->noteFrame(frameMillis, framePhases);
+             falcon::fps_test::setFrame(session->fps(), session->frameMillis());
+diff --git a/src/game/game_session.cpp b/src/game/game_session.cpp
+index f39e792..b0624ce 100644
+--- a/src/game/game_session.cpp
++++ b/src/game/game_session.cpp
+@@ -1635,7 +1635,13 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
+         } else renderer_.setZoom(player_.x, player_.z, -std::sin(yaw), std::cos(yaw), halfAngle, zoom ? reach : 0);
+     }
+     renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
+-    renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
++    {
++        // Timed for the debug screen: this call is where the chunk meshes the workers finished are taken in and uploaded, and it
++        // is the one part of the world's step that can be minutes of work on a phone if a frame takes long enough.
++        const auto meshStarted = std::chrono::steady_clock::now();
++        renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
++        lastMeshMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - meshStarted).count();
++    }
+     if (ready_) {  // far tiles are all work for the threads: while some are being made, more of the PC makes them
+         // The LOD fill (Real Terrain Distance) is also pure worker work, and it is the slowest thing in the game while it
+         // runs: it gets the same extra share, so a ring fills at three quarters of the PC, not half. It asks for its chunks
+diff --git a/src/game/game_session_f3.cpp b/src/game/game_session_f3.cpp
+index 1c979d2..c9b2515 100644
+--- a/src/game/game_session_f3.cpp
++++ b/src/game/game_session_f3.cpp
+@@ -1,4 +1,6 @@
+ #include "falcon/game/game_session.hpp"
++
++#include "falcon/game/frame_stats.hpp"
+ #include "game_session_internal.hpp"
+ 
+ #include "falcon/assets/image.hpp"
+@@ -141,6 +143,14 @@ void GameSession::debugColumns(std::vector<std::string>& left, std::vector<std::
+         }
+     };
+ 
++    // Where the frame's milliseconds went. client.cpp measures the phases of the frame it just drew (the world's step without the
++    // mesh work, the mesh work itself, the world's submission, the HUD and menus, and the swap), so a screenshot of this screen
++    // is the breakdown of the frame on screen rather than an average of the last ten seconds.
++    {
++        const FrameProfile& profile = frameProfile();
++        out.lines.push_back(format("Phases ms: update %.1f  mesh %.1f  draw %.1f", profile.updateMs, profile.meshMs, profile.drawMs));
++        out.lines.push_back(format("        gui %.1f  present %.1f  total %.1f", profile.guiMs, profile.presentMs, profile.totalMs));
++    }
+     for (const std::string& id : DebugEntries::ids()) {  // (the game's order: by name)
+         if (!debugEntryShown(id.c_str())) continue;
+         if (id == "biome") {
