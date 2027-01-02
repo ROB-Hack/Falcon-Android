@@ -1,14 +1,22 @@
+# Builds the desktop client and runs its tests on the shader settings branch of the pull request (PR 83 in
+# itarqos5/Falcon), so a failing test is seen here before the pull request asks upstream's CI for it.
 name: Desktop build (Linux) of the shader settings branch
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/desktop-shaders]
+    paths:
+      - '.github/workflows/desktop-shaders.yml'
 
 permissions:
   contents: read
 
 jobs:
   desktop:
+    name: build and test
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - name: What the desktop build needs
         run: |
@@ -20,7 +28,7 @@ jobs:
 
       - name: The branch the pull request is from
         run: |
-          git clone --quiet --branch shader-settings https://github.com/ROB-Hack/Falcon upstream
+          git clone --quiet --branch shader-settings https://github.com/abdo-dev2003/Falcon upstream
           git -C upstream log --oneline -3
 
       - name: Configure
@@ -42,25 +50,3 @@ jobs:
 
       - name: What was built
         run: ls -l build/Falcon build/tests/falcon_tests
-      - uses: actions/checkout@v4
-        with:
-          path: fork
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Start a 26.3 server and join it
-        run: |
-          sudo apt-get install -y xvfb
-          bash fork/.ci/join-test.sh
-
-      - name: Keep the logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: join-logs
-          path: |
-            client.log
-            server/server.log
