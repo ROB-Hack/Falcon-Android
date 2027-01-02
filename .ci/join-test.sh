@@ -40,7 +40,7 @@ echo "eula=true" > eula.txt
   echo "view-distance=4"
 } > server.properties
 nohup java -Xmx1500M -jar server.jar nogui > server.log 2>&1 &
-for i in $(seq 1 90); do
+for i in $(seq 1 120); do
   if grep -q "Done (" server.log; then echo "server up after $((i * 2))s"; break; fi
   sleep 2
 done
@@ -50,7 +50,7 @@ cd "$root"
 # ---- the client ----
 export LIBGL_ALWAYS_SOFTWARE=1
 timeout 240 xvfb-run -a ./build/Falcon --connect 127.0.0.1:25565 --username Joiner \
-  --assets "$root/deps/assets/assets" --data "$root/data" --width 800 --height 480 > client.log 2>&1
+  --assets "$root/deps/assets/assets" --data "$root/data" --size 800x480 > client.log 2>&1
 echo "client exit: $?"
 echo "=== the client ==="
 grep -iE "join|connect|encrypt|logged|world|error|fatal" client.log | head -40
