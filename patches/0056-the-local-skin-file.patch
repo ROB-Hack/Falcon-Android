@@ -1,0 +1,284 @@
+diff --git a/include/falcon/game/game_options.hpp b/include/falcon/game/game_options.hpp
+index c5bf554..c3a3542 100644
+--- a/include/falcon/game/game_options.hpp
++++ b/include/falcon/game/game_options.hpp
+@@ -64,6 +64,9 @@ struct GameOptions {
+     // Cape, Jacket, Left Sleeve, Right Sleeve, Left Pant Leg, Right Pant Leg, Hat.
+     std::array<bool, 7> modelParts = {true, true, true, true, true, true, true};
+     bool mainHandRight = true;
++    // The player's own skin (skin.png in the game folder): its arms are slim (Alex) or classic (Steve). Classic unless he
++    // picks slim; saved with the rest, so the choice survives a restart.
++    bool localSkinSlim = false;
+ 
+     // ---- chat ----
+     ChatVisibility chatVisibility = ChatVisibility::Full;
+diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
+index 0fe7576..c07e758 100644
+--- a/include/falcon/game/game_session.hpp
++++ b/include/falcon/game/game_session.hpp
+@@ -571,6 +571,9 @@ private:
+     // the keys move the player; otherwise (a menu is open) the player only carries on with what they were doing.
+     void tickPlayer(double seconds, bool steering);
+     void tickFovModifier();
++    // skin.png in the game folder, read once at start-up: what this player wears when it is a skin. Only his own view -
++    // every other player's skin still comes from their profile, and the account's own skin is still fetched for the cape.
++    void loadLocalSkinFromFile();
+     void pumpSkins();
+     void openTestContainer();  // FALCON_TEST_CONTAINER=generic_9x3 (a test aid): a container with a few things in it, opened here  // skins that finished downloading become textures
+     void drawFireOverlay(GuiGraphics& g, int guiWidth, int guiHeight);
+@@ -1979,6 +1982,8 @@ private:
+     std::map<std::string, bool> skinSlim_;
+     std::map<std::string, Image> skinImages_;  // the same skins as pictures: the inventory's player is drawn on the CPU and needs the pixels
+     std::string localSkinHash_;                                                        // the skin of this player (empty: the plain Steve)
++    bool localSkinFileTried_ = false;  // the game folder's skin.png has been looked at (once, at start-up)
++    bool localSkinFromFile_ = false;   // what this player wears came out of skin.png, so the account's skin does not replace it
+     std::unique_ptr<RemoteMenu> remoteMenu_;  // the container a server opened (kept after it is closed, so that nothing points at a menu that is gone)
+     std::string remoteMenuTitle_;
+     StyledText remoteMenuStyledTitle_;
+diff --git a/include/falcon/game/options_screens.hpp b/include/falcon/game/options_screens.hpp
+index 6108c87..488643d 100644
+--- a/include/falcon/game/options_screens.hpp
++++ b/include/falcon/game/options_screens.hpp
+@@ -12,6 +12,14 @@ public:
+ 
+ protected:
+     void addOptions() override;
++    void addFooter(const ListScreenLayout& layout) override;  // "Import skin" next to Done
++    // Takes a skin.png out of the phone's Download folder into the game folder, the way the mods screen takes mods: 64x64
++    // or 64x32, decoded first, written to a temp file and renamed only when it passes, so a bad file never replaces a
++    // working skin. Returns 1 when one was taken.
++    int importLocalSkinFromDownloads();
++
++private:
++    std::string importNote_;  // what the row says after an import ("Imported: restart"), empty until then
+ };
+ 
+ // "Chat Settings": eighteen options in nine rows.
+diff --git a/src/game/game_options.cpp b/src/game/game_options.cpp
+index 9abf447..e261e47 100644
+--- a/src/game/game_options.cpp
++++ b/src/game/game_options.cpp
+@@ -47,6 +47,7 @@ void GameOptions::save(OptionsFile& f) const {
+ 
+     for (std::size_t i = 0; i < modelParts.size(); ++i) f.set(kPartKeys[i], modelParts[i]);
+     f.set("mainHand", mainHandRight ? std::string("right") : std::string("left"));
++    f.set("localSkinSlim", localSkinSlim);
+ 
+     f.set("chatVisibility", static_cast<int>(chatVisibility));
+     f.set("chatColors", chatColors);
+@@ -184,6 +185,7 @@ void GameOptions::load(const OptionsFile& f) {
+ 
+     for (std::size_t i = 0; i < modelParts.size(); ++i) modelParts[i] = f.getBool(kPartKeys[i], modelParts[i]);
+     mainHandRight = f.getString("mainHand", mainHandRight ? "right" : "left") != "left";
++    localSkinSlim = f.getBool("localSkinSlim", localSkinSlim);
+ 
+     chatVisibility = readEnum(f, "chatVisibility", chatVisibility, 3);
+     chatColors = f.getBool("chatColors", chatColors);
+diff --git a/src/game/game_session_remote.cpp b/src/game/game_session_remote.cpp
+index 53e9783..12b25f4 100644
+--- a/src/game/game_session_remote.cpp
++++ b/src/game/game_session_remote.cpp
+@@ -2,7 +2,9 @@
+ // is said back (the position, the keys, the sprint). The other players are drawn with their name over them, and Tab shows the player list.
+ #include "game_session_internal.hpp"
+ 
++#include "falcon/assets/image.hpp"
+ #include "falcon/game/item_names.hpp"
++#include "falcon/net/skin_fetcher.hpp"
+ #include "falcon/render/mob_renderer.hpp"
+ #include "falcon/render/player_body.hpp"
+ #include "falcon/world/breeding.hpp"
+@@ -15,6 +17,8 @@
+ #include <cmath>
+ #include <cstdio>
+ #include <fstream>
++#include <iterator>
++#include <optional>
+ 
+ namespace falcon {
+ 
+@@ -1049,7 +1053,54 @@ const Texture2D* GameSession::capeFor(const std::string& hash) {
+     return testCape_.get();
+ }
+ 
++// The player's own skin file: skin.png in the game folder. Read once, at start-up, and it is what this player wears -
++// his own view only. Every other player's skin still comes from their profile, and the account's own skin is still
++// fetched (the cape arrives with it), it just does not replace this one. A file that is missing, too big, not a PNG, or
++// not 64x64 or 64x32 is refused, and the account's skin is then used exactly as it was.
++void GameSession::loadLocalSkinFromFile() {
++    const std::filesystem::path file = services_.gameDir / "skin.png";
++    std::error_code ec;
++    if (!std::filesystem::is_regular_file(file, ec)) return;  // (no file: what the client does today, to the letter)
++    constexpr std::uintmax_t kMaxBytes = 512 * 1024;
++    const auto bytes = std::filesystem::file_size(file, ec);
++    if (ec || bytes == 0 || bytes > kMaxBytes) {
++        falcon::log::warn("skin", "skin.png is %llu bytes, which is not a skin (the limit is %llu): the account's skin is used",
++                          static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(kMaxBytes));
++        return;
++    }
++    std::ifstream in(file, std::ios::binary);
++    const std::vector<unsigned char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++    const std::optional<Image> decoded = decodePng(data);
++    if (!decoded) {
++        falcon::log::line("[skin] skin.png is not a PNG this client can read: the account's skin is used\n");
++        return;
++    }
++    if (decoded->width != 64 || (decoded->height != 64 && decoded->height != 32)) {
++        falcon::log::warn("skin", "skin.png is %dx%d; a skin is 64x64 or 64x32: the account's skin is used", decoded->width, decoded->height);
++        return;
++    }
++    const bool legacy = decoded->height == 32;
++    Image image = net::prepareSkin(*decoded);  // (the same preparation a downloaded skin gets: a 64x32 is completed to 64x64)
++    if (image.empty()) {
++        falcon::log::line("[skin] skin.png could not be prepared as a skin: the account's skin is used\n");
++        return;
++    }
++    constexpr const char* kHash = "file:skin.png";  // (not a hash of anything on textures.minecraft.net: it can never match another player's skin)
++    skinTextures_[kHash] = std::make_unique<Texture2D>(image, FilterMode::Nearest);
++    skinImages_[kHash] = image;
++    skinSlim_[kHash] = legacy ? false : services_.options.localSkinSlim;  // (a 64x32 skin has no slim arms to give)
++    localSkinHash_ = kHash;
++    localSkinFromFile_ = true;
++    hand_.setSkin(image);
++    falcon::log::line("[skin] skin.png in the game folder is this player's skin: %s\n",
++                      legacy ? "64x32, so classic arms" : (services_.options.localSkinSlim ? "64x64, slim arms" : "64x64, classic arms"));
++}
++
+ void GameSession::pumpSkins() {
++    if (!localSkinFileTried_) {  // (once, and before the account's skin arrives: the file in the game folder wins)
++        localSkinFileTried_ = true;
++        loadLocalSkinFromFile();
++    }
+     std::vector<net::SkinFetcher::Done> done;
+     if (remote_) done = remote_->takeSkins();
+     if (localSkins_) {
+@@ -1065,8 +1116,11 @@ void GameSession::pumpSkins() {
+                 if (d.cape && own->capeHash == d.hash) {
+                     localCapeHash_ = d.hash;
+                 } else if (!d.cape && own->hash == d.hash) {
+-                    localSkinHash_ = d.hash;
+-                    if (!d.slim) hand_.setSkin(d.image);
++                    // (a skin.png in the game folder is what this player wears; the account's skin still arrives, for the cape)
++                    if (!localSkinFromFile_) {
++                        localSkinHash_ = d.hash;
++                        if (!d.slim) hand_.setSkin(d.image);
++                    }
+                 }
+             }
+         }
+diff --git a/src/game/options_screens.cpp b/src/game/options_screens.cpp
+index be43f18..f423757 100644
+--- a/src/game/options_screens.cpp
++++ b/src/game/options_screens.cpp
+@@ -1,13 +1,18 @@
+ #include "falcon/game/options_screens.hpp"
+ #include "falcon/util/log.hpp"
+ 
++#include "falcon/assets/image.hpp"
+ #include "falcon/game/options_video_screens.hpp"
+ #include "falcon/ui/confirm_screen.hpp"
+ #include "falcon/util/text_util.hpp"
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <cmath>
+ #include <cstdio>
++#include <fstream>
++#include <iterator>
++#include <optional>
+ 
+ namespace falcon {
+ namespace {
+@@ -29,6 +34,71 @@ void notImplemented(const char* what) {
+ 
+ // ---- Skin Customization ---------------------------------------------------------------------
+ 
++void SkinCustomizationScreen::addFooter(const ListScreenLayout&) {
++    const auto footer = layout::footerRow(width_, height_, 2, metrics::kButtonWidth);
++    addButton("Import skin", footer[0], [this] { importLocalSkinFromDownloads(); });
++    addButton(text("gui.done"), footer[1], [this] { onClose(); });
++}
++
++// A skin off the phone's Download folder, taken the way the mods screen takes mods: the first usable .png becomes
++// skin.png in the game folder. Decoded and checked first, written to a temp file, and renamed only once it passes, so a
++// broken file never replaces a working skin. The game reads it at start-up, which is what the row and the header say.
++int SkinCustomizationScreen::importLocalSkinFromDownloads() {
++    // Where a phone keeps what was downloaded. A file manager may use either name; a folder that is not there is skipped.
++    std::vector<std::filesystem::path> sources;
++    for (const char* folder : {"/storage/emulated/0/Download", "/storage/emulated/0/Downloads", "/sdcard/Download", "/sdcard/Downloads"}) {
++        std::error_code ec;
++        if (std::filesystem::is_directory(folder, ec)) sources.emplace_back(folder);
++    }
++    constexpr std::uintmax_t kMaxBytes = 512 * 1024;  // (a 64x64 skin is a few KB; anything near this is not one)
++    std::error_code ignored;
++    std::filesystem::create_directories(services_.gameDir, ignored);
++    for (const std::filesystem::path& folder : sources) {
++        std::error_code ec;
++        for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(folder, ec)) {
++            if (!entry.is_regular_file(ec)) continue;
++            std::string extension = entry.path().extension().string();
++            std::transform(extension.begin(), extension.end(), extension.begin(),
++                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++            if (extension != ".png") continue;
++            const auto bytes = std::filesystem::file_size(entry.path(), ec);
++            if (ec || bytes == 0 || bytes > kMaxBytes) {
++                falcon::log::line("[skin] %s is not a skin (%llu bytes): skipped\n", entry.path().filename().string().c_str(),
++                                  static_cast<unsigned long long>(bytes));
++                continue;
++            }
++            std::ifstream in(entry.path(), std::ios::binary);
++            const std::vector<unsigned char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++            const std::optional<Image> decoded = decodePng(data);
++            if (!decoded || decoded->width != 64 || (decoded->height != 64 && decoded->height != 32)) {
++                falcon::log::line("[skin] %s is not a skin (a skin is a 64x64 or 64x32 PNG): skipped\n",
++                                  entry.path().filename().string().c_str());
++                continue;
++            }
++            const std::filesystem::path temporary = services_.gameDir / "skin.png.tmp";
++            const std::filesystem::path to = services_.gameDir / "skin.png";
++            if (!writePng(temporary, decoded->width, decoded->height, decoded->rgba.data())) {
++                falcon::log::warn("skin", "could not write %s: the local skin is unchanged", temporary.string().c_str());
++                continue;
++            }
++            std::filesystem::rename(temporary, to, ec);
++            if (ec) {
++                falcon::log::warn("skin", "could not put the skin in place (%s): the local skin is unchanged", ec.message().c_str());
++                std::filesystem::remove(temporary, ignored);
++                continue;
++            }
++            importNote_ = "Imported: restart";
++            falcon::log::line("[skin] took %s as the local skin (%dx%d); it is used from the next start\n",
++                              entry.path().filename().string().c_str(), decoded->width, decoded->height);
++            return 1;
++        }
++    }
++    importNote_ = "No skin.png found";
++    falcon::log::line("[skin] no usable skin.png in the phone's Download folder (64x64 or 64x32, up to 512 KB)\n");
++    return 0;
++}
++
++
+ void SkinCustomizationScreen::addOptions() {
+     static constexpr const char* kParts[7] = {"cape", "jacket", "left_sleeve", "right_sleeve",
+                                               "left_pants_leg", "right_pants_leg", "hat"};
+@@ -41,6 +111,20 @@ void SkinCustomizationScreen::addOptions() {
+                                  services_.options.mainHandRight ? 1 : 0, kSmallWidth,
+                                  [this](int i) { services_.options.mainHandRight = i == 1; }));
+     for (std::size_t i = 0; i < widgets.size(); i += 2) addPair(std::move(widgets[i]), std::move(widgets[i + 1]));
++
++    // The player's own skin: skin.png in the game folder, and whether its arms are slim or classic. It is his alone to see -
++    // every other player still sees his account's skin - and the game reads the file at start-up, which is why the row and
++    // the header say so before he taps anything.
++    addHeader("Local skin: only you see it, and a change shows on the next start");
++    auto localSkin = std::make_unique<CycleButton>(
++        0, 0, kSmallWidth, kWidgetHeight, 2, services_.options.localSkinSlim ? 1 : 0,
++        [this](int i) {
++            if (!importNote_.empty()) return importNote_;
++            return std::string("Local skin: ") + (i == 1 ? "Slim" : "Classic");
++        },
++        shiftDown());
++    localSkin->onChange = [this](int i) { services_.options.localSkinSlim = i == 1; };
++    addPair(std::move(localSkin));
+ }
+ 
+ // ---- Chat Settings --------------------------------------------------------------------------
