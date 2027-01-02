@@ -1,0 +1,250 @@
+diff --git a/include/falcon/game/options_video_screens.hpp b/include/falcon/game/options_video_screens.hpp
+index bad8f64..bd443fc 100644
+--- a/include/falcon/game/options_video_screens.hpp
++++ b/include/falcon/game/options_video_screens.hpp
+@@ -96,7 +96,12 @@ private:
+     float shaderScroll_ = 0.0f;
+     // The settings of one pack, shown over the cards (empty: the cards). Applied when left.
+     std::string settingsPack_;
+-    std::vector<ShaderOption> settings_;
++    std::vector<ShaderOption> settings_;     // what the pack's own screens list
++    std::vector<ShaderOption> settingsAll_;  // everything the pack declares: reachable even when its screens hide it
++    int settingsDeclared_ = 0;               // how many options and profiles the pack declares, for the line at the top
++    int settingsProfiles_ = 0;
++    bool settingsShowAll_ = false;           // the list shows every option rather than the pack's screens
++    [[nodiscard]] const std::vector<ShaderOption>& activeSettings() const { return settingsShowAll_ ? settingsAll_ : settings_; }
+     std::map<std::string, std::string> settingsChosen_;
+     std::map<std::string, std::string> settingsSaved_;  // the values the pack had when its menu was opened
+     bool settingsChanged_ = false;
+diff --git a/include/falcon/shaderpacks/shader_options.hpp b/include/falcon/shaderpacks/shader_options.hpp
+index 6c664af..ce8a1d8 100644
+--- a/include/falcon/shaderpacks/shader_options.hpp
++++ b/include/falcon/shaderpacks/shader_options.hpp
+@@ -22,10 +22,18 @@ struct ShaderOption {
+     std::map<std::string, std::vector<std::pair<std::string, std::string>>> profileValues;
+ };
+ 
++// A pack's options, twice: everything it declares, and what its own screen lines choose to show. The second is what Iris would put on
++// its settings pages; the first is there so nothing a pack declares is unreachable in this client.
++struct ShaderOptionList {
++    std::vector<ShaderOption> shown;  // the pack's screens list these (all of them when it has no screen lines)
++    std::vector<ShaderOption> all;    // every option the pack declares, in the order it is written
++    int profiles = 0;                 // how many profiles the pack declares
++};
++
+ // The options of a pack from its GLSL files (name, text). `screens` is shaders.properties: when it has "screen" lines, only the
+-// options they list are shown. `lang` is shaders/lang/en_us.lang. In the order they are first written.
+-[[nodiscard]] std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::string, std::string>>& files, const std::string& screens,
+-                                                           const std::string& lang);
++// options they list are in `shown` (they are all in `all` either way). `lang` is shaders/lang/en_us.lang.
++[[nodiscard]] ShaderOptionList parseShaderOptions(const std::vector<std::pair<std::string, std::string>>& files, const std::string& screens,
++                                                  const std::string& lang);
+ // A file's text with the chosen values written into its option lines.
+ [[nodiscard]] std::string applyShaderOptions(const std::string& text, const std::map<std::string, std::string>& chosen);
+ // The profile (as the `profile` option names its choices) that the chosen values add up to; "Custom"
+diff --git a/include/falcon/shaderpacks/shader_packs.hpp b/include/falcon/shaderpacks/shader_packs.hpp
+index 491efa2..5d3ba33 100644
+--- a/include/falcon/shaderpacks/shader_packs.hpp
++++ b/include/falcon/shaderpacks/shader_packs.hpp
+@@ -57,7 +57,8 @@ public:
+ 
+     // The pack's own settings, and the player's choices for them (kept as <pack>.txt beside it, as Iris keeps them). Files
+     // read through readShaderFile have the choices written into them.
+-    [[nodiscard]] std::vector<ShaderOption> options(const ShaderPackInfo& pack) const;
++    [[nodiscard]] ShaderOptionList optionList(const ShaderPackInfo& pack) const;  // everything it declares, and what its screens show
++    [[nodiscard]] std::vector<ShaderOption> options(const ShaderPackInfo& pack) const { return optionList(pack).shown; }
+     [[nodiscard]] std::map<std::string, std::string> chosen(const ShaderPackInfo& pack) const;
+     void choose(const ShaderPackInfo& pack, const std::map<std::string, std::string>& values);
+ 
+diff --git a/src/game/options_video_screens.cpp b/src/game/options_video_screens.cpp
+index 8f914da..f56ac94 100644
+--- a/src/game/options_video_screens.cpp
++++ b/src/game/options_video_screens.cpp
+@@ -1212,7 +1212,12 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
+ void VideoSettingsScreen::openShaderSettings(const std::string& id) {
+     const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(id) : nullptr;
+     if (pack == nullptr) return;
+-    settings_ = services_.shaders->options(*pack);
++    const ShaderOptionList list = services_.shaders->optionList(*pack);
++    settings_ = list.shown.empty() ? list.all : list.shown;
++    settingsAll_ = list.all;
++    settingsDeclared_ = static_cast<int>(list.all.size());
++    settingsProfiles_ = list.profiles;
++    settingsShowAll_ = list.shown.empty();
+     if (settings_.empty()) {
+         shaderNote_ = pack->name + " has no settings.";
+         return;
+@@ -1220,10 +1225,11 @@ void VideoSettingsScreen::openShaderSettings(const std::string& id) {
+     settingsPack_ = id;
+     settingsChosen_ = services_.shaders->chosen(*pack);
+     if (!settingsChosen_.empty()) {
+-        // (a file that only names a profile, or whose values changed since: show the profile they match)
+-        for (const ShaderOption& option : settings_) {
++        // (a file that only names a profile, or whose values changed since: show the profile they match. Worked out over every
++        // option the pack declares, not only the ones its screens show: a profile sets the ones it hides too.)
++        for (const ShaderOption& option : settingsAll_) {
+             if (!option.profile) continue;
+-            settingsChosen_[option.name] = matchingShaderProfile(settings_, settingsChosen_);
++            settingsChosen_[option.name] = matchingShaderProfile(settingsAll_, settingsChosen_);
+             break;
+         }
+     }
+@@ -1247,8 +1253,8 @@ void VideoSettingsScreen::closeShaderSettings() {
+ void VideoSettingsScreen::drawShaderSettings(GuiGraphics& g, int mouseX, int mouseY) {
+     const Layout& l = layout_;
+     const int rowStep = 22;
+-    const int top = l.listY + 24;
+-    const int viewHeight = std::max(20, l.listHeight - 24);
++    const int top = l.listY + 34;  // (24 for the header buttons and 10 more for the line that counts the pack's options)
++    const int viewHeight = std::max(20, l.listHeight - 34);
+     const int width = l.listWidth - 7;
+     const auto button = [&](ShaderCard& card, int x, int y, int w, const char* label, int action, const std::string& id) {
+         const bool hot = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 18;
+@@ -1259,13 +1265,25 @@ void VideoSettingsScreen::drawShaderSettings(GuiGraphics& g, int mouseX, int mou
+     ShaderCard header;
+     button(header, l.listX, l.listY, 60, "Back", 9, {});
+     button(header, l.listX + 64, l.listY, 60, "Reset", 10, {});
++    // Which list is on screen: the pack's own screens, or every option it declares (a pack whose screens list only some of them
++    // must not be able to hide the rest from the player).
++    const bool hasAll = settingsAll_.size() > settings_.size();
++    if (hasAll) {
++        const std::string toggle = settingsShowAll_ ? "Pack's screens" : "All " + std::to_string(settingsAll_.size());
++        button(header, l.listX + 128, l.listY, 84, toggle.c_str(), 11, {});
++    }
+     shaderCards_.push_back(std::move(header));
++    {   // What the pack declares, what its screens show, and how many profiles: one line, so a pack that shows a handful can be seen for it.
++        const std::string counts = std::to_string(settingsDeclared_) + " options, " + std::to_string(settings_.size()) + " on its screens, " +
++                                   std::to_string(settingsProfiles_) + " profile" + (settingsProfiles_ == 1 ? "" : "s");
++        g.text(ellipsize(font(), counts, l.listWidth - 8), static_cast<float>(l.listX), static_cast<float>(l.listY + 22), 0xFFA8A8A8u);
++    }
+ 
+-    const int length = static_cast<int>(settings_.size()) * rowStep;
++    const int length = static_cast<int>(activeSettings().size()) * rowStep;
+     shaderScroll_ = std::clamp(shaderScroll_, 0.0f, static_cast<float>(std::max(0, length - viewHeight)));
+     g.enableScissor(l.listX, top, l.listX + l.listWidth, top + viewHeight);
+     int y = top - static_cast<int>(shaderScroll_);
+-    for (const ShaderOption& option : settings_) {
++    for (const ShaderOption& option : activeSettings()) {
+         if (y + rowStep > top && y < top + viewHeight) {
+             const auto picked = settingsChosen_.find(option.name);
+             const std::string value = picked != settingsChosen_.end() ? picked->second : option.value;
+@@ -1616,7 +1634,7 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
+                     case 6: openShaderSettings(shaderButton.id); break;
+                     case 7:
+                     case 8:
+-                        for (const ShaderOption& option : settings_) {
++                        for (const ShaderOption& option : activeSettings()) {
+                             if (option.name != shaderButton.id) continue;
+                             const auto picked = settingsChosen_.find(option.name);
+                             const std::string value = picked != settingsChosen_.end() ? picked->second : option.value;
+@@ -1626,14 +1644,14 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
+                             const std::string next = option.choices[(now + (shaderButton.action == 8 ? 1 : count - 1)) % count];
+                             if (option.profile) {
+                                 if (next == "Custom") settingsChosen_[option.name] = next;  // (keeps the settings as they are)
+-                                else chooseShaderProfile(settings_, settingsChosen_, next);
++                                else chooseShaderProfile(settingsAll_, settingsChosen_, next);
+                             } else {
+                                 if (next == option.value) settingsChosen_.erase(option.name);
+                                 else settingsChosen_[option.name] = next;
+                                 // (individual settings decide which profile is shown: a profile when they all match one)
+-                                for (const ShaderOption& selector : settings_) {
++                                for (const ShaderOption& selector : settingsAll_) {
+                                     if (!selector.profile) continue;
+-                                    settingsChosen_[selector.name] = matchingShaderProfile(settings_, settingsChosen_);
++                                    settingsChosen_[selector.name] = matchingShaderProfile(settingsAll_, settingsChosen_);
+                                     break;
+                                 }
+                             }
+@@ -1641,6 +1659,10 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
+                         }
+                         break;
+                     case 9: closeShaderSettings(); break;
++                    case 11:
++                        settingsShowAll_ = !settingsShowAll_;
++                        shaderScroll_ = 0.0f;
++                        break;
+                     case 10:
+                         settingsChanged_ = settingsChanged_ || !settingsChosen_.empty();
+                         settingsChosen_.clear();
+@@ -1769,8 +1791,8 @@ bool VideoSettingsScreen::mouseScrolled(double x, double y, double dy) {
+         if (x < l.listX || x >= l.listX + l.listWidth + 6 || y < l.listY || y >= l.listY + l.listHeight) return Screen::mouseScrolled(x, y, dy);
+         const int count = modrinthTab_ ? static_cast<int>(listings_.size())
+                                        : (services_.shaders != nullptr ? static_cast<int>(services_.shaders->packs().size()) : 0);
+-        const int viewHeight = std::max(20, l.listHeight - 24);
+-        const int length = settingsPack_.empty() ? count * 64 : static_cast<int>(settings_.size()) * 22;
++        const int viewHeight = std::max(20, l.listHeight - 34);
++        const int length = settingsPack_.empty() ? count * 64 : static_cast<int>(activeSettings().size()) * 22;
+         const int maxScroll = std::max(0, length - viewHeight);
+         shaderScroll_ = std::clamp(shaderScroll_ - static_cast<float>(dy) * 22.0f, 0.0f, static_cast<float>(maxScroll));
+         return true;
+diff --git a/src/shaderpacks/shader_options.cpp b/src/shaderpacks/shader_options.cpp
+index a25adc7..f42ef3e 100644
+--- a/src/shaderpacks/shader_options.cpp
++++ b/src/shaderpacks/shader_options.cpp
+@@ -134,7 +134,7 @@ std::string plain(const std::string& s) {
+ 
+ }  // namespace
+ 
+-std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::string, std::string>>& files, const std::string& screens,
++ShaderOptionList parseShaderOptions(const std::vector<std::pair<std::string, std::string>>& files, const std::string& screens,
+                                              const std::string& lang) {
+     std::set<std::string> asked, guards, listed;
+     for (const auto& [name, text] : files) {
+@@ -176,7 +176,8 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
+         }
+     }
+     const std::map<std::string, std::string> words = keyValues(lang);
+-    std::vector<ShaderOption> options;
++    ShaderOptionList list;
++    std::vector<ShaderOption>& options = list.all;
+     std::set<std::string> seen;
+     for (const auto& [file, text] : files) {
+         std::istringstream in(text);
+@@ -185,7 +186,6 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
+             if (!line.found || seen.count(line.name) != 0) continue;
+             const bool toggle = !line.isConst && line.valueTo == 0;
+             if (toggle && (asked.count(line.name) == 0 || guards.count(line.name) != 0)) continue;
+-            if (!listed.empty() && listed.count(line.name) == 0) continue;
+             seen.insert(line.name);
+             ShaderOption option;
+             option.name = line.name;
+@@ -207,7 +207,8 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
+             options.push_back(std::move(option));
+         }
+     }
+-    if (!profiles.empty() && (listed.empty() || listed.count("profile") != 0) && seen.count("profile") == 0) {
++    list.profiles = static_cast<int>(profiles.size());
++    if (!profiles.empty() && seen.count("profile") == 0) {
+         ShaderOption option;
+         option.name = "profile";
+         option.profile = true;
+@@ -234,7 +235,15 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
+         option.labels.push_back(custom != words.end() ? plain(custom->second) : "Custom");
+         options.insert(options.begin(), std::move(option));
+     }
+-    return options;
++    // What the pack's own screens list, in the order they are declared. A pack with no screen lines shows everything, as Iris does.
++    if (listed.empty()) {
++        list.shown = list.all;
++    } else {
++        for (const ShaderOption& option : list.all) {
++            if (option.profile || listed.count(option.name) != 0) list.shown.push_back(option);
++        }
++    }
++    return list;
+ }
+ 
+ std::string matchingShaderProfile(const std::vector<ShaderOption>& options, const std::map<std::string, std::string>& chosen) {
+diff --git a/src/shaderpacks/shader_packs.cpp b/src/shaderpacks/shader_packs.cpp
+index 9fc8914..370a795 100644
+--- a/src/shaderpacks/shader_packs.cpp
++++ b/src/shaderpacks/shader_packs.cpp
+@@ -357,7 +357,7 @@ void ShaderPacks::choose(const ShaderPackInfo& pack, const std::map<std::string,
+     for (const auto& [name, value] : values) out << name << '=' << value << '\n';
+ }
+ 
+-std::vector<ShaderOption> ShaderPacks::options(const ShaderPackInfo& pack) const {
++ShaderOptionList ShaderPacks::optionList(const ShaderPackInfo& pack) const {
+     std::vector<std::pair<std::string, std::string>> files;
+     for (const std::string& path : shaderFiles(pack)) {
+         if (path.ends_with(".glsl") || path.ends_with(".vsh") || path.ends_with(".fsh") || path.ends_with(".gsh") || path.ends_with(".csh") ||
