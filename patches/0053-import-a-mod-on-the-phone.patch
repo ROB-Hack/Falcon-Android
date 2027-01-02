@@ -1,0 +1,98 @@
+--- a/include/falcon/game/mods_screen.hpp	2027-01-02 14:10:46.582926704 +0200
++++ b/include/falcon/game/mods_screen.hpp	2027-01-02 14:35:51.690524045 +0200
+@@ -31,7 +31,7 @@
+     int headerY = 48;
+     Rect website, issues;  // the two buttons under the header (84 from the top)
+     Rect descriptions;     // from 108 down to the bottom of the list
+-    Rect folder, done;     // 150 x 20, 28 above the bottom, either side of the middle
++    Rect folder, import, done;  // 150 x 20, 28 above the bottom: open the folder, take the mods off the phone's Downloads, and Done
+ };
+ 
+ [[nodiscard]] ModsLayout computeModsLayout(int width, int height);
+@@ -79,6 +79,9 @@
+     void updateSectionButtons();
+     void populate();
+     void populateWasm();
++    // Takes every .wasm in the phone's Download folder into the mods folder, switches it on and reloads the list: the way a mod
++    // gets onto a phone that has no cable. Returns how many it took.
++    int importModsFromDownloads();
+     void showDetails();
+     void showWasmDetails();
+     void renderWasm(GuiGraphics& graphics);
+--- a/src/game/mods_screen.cpp	2027-01-02 14:10:46.618927038 +0200
++++ b/src/game/mods_screen.cpp	2027-01-02 14:35:54.946554421 +0200
+@@ -231,8 +231,10 @@
+     l.website = {l.rightPaneX + l.paneWidth / 4 - buttonWidth / 2, 84, buttonWidth, 20};
+     l.issues = {l.rightPaneX + l.paneWidth * 3 / 4 - buttonWidth / 2, 84, buttonWidth, 20};
+     l.descriptions = {l.rightPaneX, 108, l.paneWidth, std::max(20, height - 36 - 108)};
+-    l.folder = {width / 2 - 154, height - 28, 150, 20};
+-    l.done = {width / 2 + 4, height - 28, 150, 20};
++    const int bottomRow = 3 * 150 + 2 * 4;  // Open Mods Folder, Import, Done, centred
++    l.folder = {width / 2 - bottomRow / 2, height - 28, 150, 20};
++    l.import = {l.folder.x + 154, height - 28, 150, 20};
++    l.done = {l.import.x + 154, height - 28, 150, 20};
+     return l;
+ }
+ 
+@@ -434,6 +436,53 @@
+     descriptions_->addEntry<LinesEntry>(wrapped(font(), "Mods are only listed for now: Falcon does not load them yet.", width), kModSummary);
+ }
+ 
++int ModsScreen::importModsFromDownloads() {
++    if (!services_.wasmMods) return 0;
++    // Where a phone keeps what was downloaded. A file manager may use either name; a folder that is not there is skipped.
++    std::vector<std::filesystem::path> sources;
++    for (const char* folder : {"/storage/emulated/0/Download", "/storage/emulated/0/Downloads", "/sdcard/Download", "/sdcard/Downloads"}) {
++        std::error_code ec;
++        if (std::filesystem::is_directory(folder, ec)) sources.emplace_back(folder);
++    }
++    std::error_code ignored;
++    std::filesystem::create_directories(services_.modsDir, ignored);
++    int taken = 0;
++    std::vector<std::string> ids;
++    for (const std::filesystem::path& folder : sources) {
++        std::error_code ec;
++        for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(folder, ec)) {
++            if (!entry.is_regular_file(ec) || entry.path().extension() != ".wasm") continue;
++            const std::filesystem::path to = services_.modsDir / entry.path().filename();
++            std::error_code sizeError;
++            const auto fromSize = std::filesystem::file_size(entry.path(), sizeError);
++            const auto toSize = std::filesystem::exists(to, sizeError) ? std::filesystem::file_size(to, sizeError) : 0;
++            if (std::filesystem::exists(to, sizeError) && fromSize == toSize) continue;  // (the same file, already there)
++            std::error_code copyError;
++            std::filesystem::copy_file(entry.path(), to, std::filesystem::copy_options::overwrite_existing, copyError);
++            if (copyError) {
++                falcon::log::warn("mods", "could not take %s out of %s: %s", entry.path().filename().string().c_str(), folder.string().c_str(), copyError.message().c_str());
++                continue;
++            }
++            falcon::log::line("[mods] took %s into the mods folder\n", entry.path().filename().string().c_str());
++            ++taken;
++        }
++    }
++    if (taken == 0) {
++        falcon::log::line("[mods] no new .wasm file in the phone's Download folder\n");
++        return 0;
++    }
++    // Copied is not installed: the folder is read again, and every mod in it that the player has not switched off is loaded now.
++    services_.wasmMods->reload();
++    refreshWasm();
++    for (const wasm::ModEntry& mod : wasmMods_) {
++        if (mod.enabled && mod.state != wasm::ModState::Loaded) (void)services_.wasmMods->setEnabled(mod.manifest.id, true);
++    }
++    refreshWasm();
++    populate();
++    reloadModResources();  // (a mod's own pictures and words, without leaving the screen)
++    return taken;
++}
++
+ void ModsScreen::populate() {
+     if (list_ == nullptr) return;
+     list_->clearEntries();
+@@ -494,6 +543,7 @@
+         std::filesystem::create_directories(services_.modsDir, ignored);
+         openFolderInFileManager(services_.modsDir.string());
+     });
++    addButton("Import mod", l.import, [this] { importModsFromDownloads(); });
+     addButton(text("gui.done"), l.done, [this] { onClose(); });
+ 
+     list_ = nullptr;
