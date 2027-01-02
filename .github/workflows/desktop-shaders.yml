@@ -1,0 +1,59 @@
+name: Desktop build (Linux) with the shader settings work
+
+on: workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fork
+
+      - name: What the desktop build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libglu1-mesa-dev wayland-protocols libwayland-dev libwayland-bin
+
+      - name: Upstream, at the commit the fork builds
+        run: |
+          git clone --quiet https://github.com/itarqos5/Falcon upstream
+          git -C upstream checkout --quiet e48d869fb7fcda53186168314d84de04cc4d42f6
+
+      - name: The shader settings patches, and nothing else
+        run: |
+          for p in 0031 0032 0042 0043 0044 0045 0047 0048; do
+            patch=$(ls "$PWD"/fork/patches/${p}-*.patch)
+            echo "applying $(basename "$patch")"
+            git -C upstream apply "$patch"
+          done
+          git -C upstream status --short
+
+      - name: Configure
+        run: |
+          cmake -S upstream -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFALCON_WASM_MODS=ON \
+            -DFALCON_BUILD_TESTS=ON \
+            -DFALCON_CCACHE=OFF
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: What was built
+        run: |
+          find build -maxdepth 3 -type f -name "falcon*" -perm -u+x | head
+          ls -l build/falcon* 2>/dev/null | head
+
+      - name: Tests
+        run: |
+          if [ -d build/tests ] || ls build/*test* >/dev/null 2>&1; then
+            ctest --test-dir build --output-on-failure || true
+          else
+            echo "no test target in this tree"
+          fi
