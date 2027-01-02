@@ -1,0 +1,32 @@
+--- a/src/game/mods_screen.cpp	2027-01-02 14:36:00.758609034 +0200
++++ b/src/game/mods_screen.cpp	2027-01-02 14:36:11.862711290 +0200
+@@ -1,6 +1,7 @@
+ #include "falcon/game/mods_screen.hpp"
+ 
+ #include "falcon/assets/image.hpp"
++#include "falcon/mods/wasm/manifest.hpp"  // (an imported file's own id, read from its bytes before anything runs)
+ #include "falcon/mods/wasm/runtime.hpp"  // (what the Mods screen says about the runtime a mod runs in)
+ #include "falcon/packs/mod_packs.hpp"
+ #include "falcon/platform/dialog.hpp"
+@@ -457,6 +458,21 @@
+             const auto fromSize = std::filesystem::file_size(entry.path(), sizeError);
+             const auto toSize = std::filesystem::exists(to, sizeError) ? std::filesystem::file_size(to, sizeError) : 0;
+             if (std::filesystem::exists(to, sizeError) && fromSize == toSize) continue;  // (the same file, already there)
++            // A file that says it is a mod already in the folder is that mod's next version: the older file goes, so the folder never
++            // holds two with the same id (the first one in the folder wins, and the new one would be refused with that reason).
++            std::string manifestError;
++            if (const auto manifest = wasm::readManifestFromFile(entry.path(), manifestError)) {
++                std::error_code scanError;
++                for (const std::filesystem::directory_entry& other : std::filesystem::directory_iterator(services_.modsDir, scanError)) {
++                    if (!other.is_regular_file(scanError) || other.path().extension() != ".wasm" || other.path() == to) continue;
++                    std::string otherError;
++                    const auto existing = wasm::readManifestFromFile(other.path(), otherError);
++                    if (!existing || existing->id != manifest->id) continue;
++                    std::error_code removeError;
++                    std::filesystem::remove(other.path(), removeError);
++                    if (!removeError) falcon::log::line("[mods] %s replaces the older %s\n", entry.path().filename().string().c_str(), other.path().filename().string().c_str());
++                }
++            }
+             std::error_code copyError;
+             std::filesystem::copy_file(entry.path(), to, std::filesystem::copy_options::overwrite_existing, copyError);
+             if (copyError) {
