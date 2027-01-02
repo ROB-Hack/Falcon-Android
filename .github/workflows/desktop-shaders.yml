@@ -42,41 +42,19 @@ jobs:
 
       - name: What was built
         run: ls -l build/Falcon build/tests/falcon_tests
+      - uses: actions/checkout@v4
+        with:
+          path: fork
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: The 26.3 server, from Mojang's own manifest
+      - name: Start a 26.3 server and join it
         run: |
           sudo apt-get install -y xvfb
-          mkdir -p server && cd server
-          url=$(curl -sS https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | python3 -c "import json,sys; d=json.load(sys.stdin); print([v['url'] for v in d['versions'] if v['id']=='26.3'][0])")
-          echo "version json: $url"
-          server=$(curl -sS "$url" | python3 -c "import json,sys; print(json.load(sys.stdin)['downloads']['server']['url'])")
-          echo "server jar: $server"
-          curl -sSLo server.jar "$server"
-          ls -l server.jar
-          echo "eula=true" > eula.txt
-          printf 'online-mode=false\nlevel-type=minecraft\\:flat\nspawn-protection=0\nmax-players=5\nview-distance=4\n' > server.properties
-          nohup java -Xmx1500M -jar server.jar nogui > server.log 2>&1 &
-          for i in $(seq 1 60); do
-            if grep -q "Done (" server.log; then echo "server up after ${i} tries"; break; fi
-            sleep 2
-          done
-          tail -5 server.log
-
-      - name: Join it with the client
-        run: |
-          timeout 150 xvfb-run -a ./build/Falcon --connect 127.0.0.1:25565 --username Joiner --width 800 --height 480 > client.log 2>&1 || true
-          echo "=== the client ==="
-          grep -iE "join|connect|encrypt|logged|world" client.log | head -30
-          echo "=== the server ==="
-          grep -iE "Joiner|logged in|joined" server/server.log | head -20
-
-      - name: Did it join
-        run: |
-          if grep -qiE "joined the game|logged in" server/server.log; then echo "PASS: the client logged in to a 26.3 offline-mode server"; else echo "FAIL: no login in the server log"; exit 1; fi
+          bash fork/.ci/join-test.sh
 
       - name: Keep the logs
         if: always()
