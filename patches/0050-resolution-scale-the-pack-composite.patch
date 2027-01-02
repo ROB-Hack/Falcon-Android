@@ -1,0 +1,93 @@
+--- a/include/falcon/gfx/gl.hpp	2027-01-02 14:23:28.775707911 +0200
++++ b/include/falcon/gfx/gl.hpp	2027-01-02 14:23:48.495890141 +0200
+@@ -220,6 +220,8 @@
+     X(void, BindFramebuffer, (GLenum, GLuint))                                                \
+     X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))                    \
+     X(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
++    /* The resolution scale: while the world draws, "framebuffer 0" is the picture of its own (0 puts the window back). */ \
++    X(void, SetWorldFramebuffer, (GLuint)) \
+     X(GLenum, CheckFramebufferStatus, (GLenum))                                               \
+     X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*))                    \
+     X(void, DepthFunc, (GLenum))                                                              \
+--- a/src/vulkan/gl_textures.cpp	2027-01-02 14:23:29.371713418 +0200
++++ b/src/vulkan/gl_textures.cpp	2027-01-02 14:23:48.495890141 +0200
+@@ -411,9 +411,13 @@
+     sampler = samplerFor(minFilter, filterOf(t->magFilter), mipMode, wrapOf(t->wrapS), wrapOf(t->wrapT), wrapOf(t->wrapR), maxLod, compare);
+ }
+ 
++// The picture the world draws into when the resolution scale is below 100: while it is set, framebuffer 0 is that picture, so
++// everything the world and a shader pack draw "to the window" lands in it, and the upscale puts it on the window afterwards.
++GLuint gWorldFramebuffer = 0;
++
+ bool targetOf(GLuint framebuffer, Target& out) {
+     out = Target{};
+-    if (framebuffer == 0) {
++    if (framebuffer == 0 && gWorldFramebuffer == 0) {
+         if (backbuffer().color.image == VK_NULL_HANDLE) ensureBackbuffer();
+         Backbuffer& bb = backbuffer();
+         out.isBackbuffer = true;
+@@ -424,6 +428,7 @@
+         out.height = bb.height;
+         return true;
+     }
++    if (framebuffer == 0) framebuffer = gWorldFramebuffer;  // (the world's own picture stands in for the window while it is set)
+     GlState& s = gls();
+     if (framebuffer >= s.framebuffers.size() || !s.framebuffers[framebuffer].exists) return false;
+     const GlFramebuffer& fb = s.framebuffers[framebuffer];
+@@ -643,6 +648,12 @@
+     }
+ }
+ 
++void SetWorldFramebuffer(GLuint id) {
++    if (gWorldFramebuffer == id) return;
++    endRendering();  // (a pass in flight was drawing into the old target)
++    gWorldFramebuffer = id;
++}
++
+ void BindFramebuffer(GLenum target, GLuint id) {
+     GlState& s = gls();
+     if (id != 0 && (id >= s.framebuffers.size() || !s.framebuffers[id].exists)) return;
+--- a/src/client.cpp	2027-01-02 14:23:29.371713418 +0200
++++ b/src/client.cpp	2027-01-02 14:23:50.631909895 +0200
+@@ -1967,6 +1967,9 @@
+         const int scaledW = std::max(1, (fbW * scalePercent + 50) / 100), scaledH = std::max(1, (fbH * scalePercent + 50) / 100);
+         const bool scaled = scalePercent < 100 && ensureWorldTarget(scaledW, scaledH);
+         if (scaled) {
++            // Everything the world draws from here, including a shader pack's own final pass (which asks for "the window"), lands in
++            // the world's picture; the upscale below puts it on the window.
++            gl::SetWorldFramebuffer(worldFbo);
+             gl::BindFramebuffer(gl::FRAMEBUFFER, worldFbo);
+             gl::Viewport(0, 0, scaledW, scaledH);
+         }
+@@ -1974,6 +1977,7 @@
+         if (session != nullptr) session->renderWorld(scaled ? scaledW : fbW, scaled ? scaledH : fbH);
+         if (shaderFrame) shaderPipeline.finishScene(scaled ? scaledW : fbW, scaled ? scaledH : fbH, static_cast<float>(millis / 1000.0));
+         if (scaled) {  // the world's picture onto the window's, at the window's size, before the GUI draws over it
++            gl::SetWorldFramebuffer(0);  // ("the window" is the window again, for the blit and the GUI)
+             const unsigned target = recordFbo != 0 ? recordFbo : 0;
+             gl::BindFramebuffer(0x8CA8, worldFbo);  // GL_READ_FRAMEBUFFER: the world's picture
+             gl::BindFramebuffer(0x8CA9, target);    // GL_DRAW_FRAMEBUFFER: the window's (or the recording one)
+--- a/src/d3d9/d3d9_device.cpp	2027-01-02 14:23:28.799708132 +0200
++++ b/src/d3d9/d3d9_device.cpp	2027-01-02 14:23:48.495890141 +0200
+@@ -795,6 +795,9 @@
+ 
+ // Only a whole depth attachment can be copied (what the Iris pipeline asks for); a colour blit still does nothing.
+ void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield mask, GLenum) {
++
++// (the resolution scale is Vulkan's: this backend has no picture of the world's own)
++void SetWorldFramebuffer(GLuint) {}
+     GlState& s = gls();
+     if ((mask & kDepthBufferBit) == 0 || s.readFramebuffer == 0 || s.framebuffer == 0) return;
+     copyDepth(s.framebuffers[s.readFramebuffer].depth, s.framebuffers[s.framebuffer].depth);
+--- a/src/d3d11/d3d11_core.cpp	2027-01-02 14:23:28.799708132 +0200
++++ b/src/d3d11/d3d11_core.cpp	2027-01-02 14:23:48.499890178 +0200
+@@ -1012,6 +1012,9 @@
+ void DrawBuffers(GLsizei, const GLenum*) {}
+ void BlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum) {}
+ 
++// (the resolution scale is Vulkan's: this backend has no picture of the world's own)
++void SetWorldFramebuffer(GLuint) {}
++
+ void GetShadingRateImagePaletteNV(GLuint, GLenum*, GLuint*) {}
+ void ShadingRateImageBarrierNV(GLboolean) {}
+ void ShadingRateImagePaletteNV(GLuint, GLsizei, const GLenum*) {}
