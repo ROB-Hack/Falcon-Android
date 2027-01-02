@@ -34,7 +34,7 @@ index df8d8e0..eb1de93 100644
  using FramePhaseTimes = std::array<double, kFramePhaseCount>;
  
 diff --git a/include/falcon/game/game_session.hpp b/include/falcon/game/game_session.hpp
-index 49028f8..55cdca0 100644
+index 49028f8..ed12711 100644
 --- a/include/falcon/game/game_session.hpp
 +++ b/include/falcon/game/game_session.hpp
 @@ -231,6 +231,9 @@ public:
@@ -47,14 +47,14 @@ index 49028f8..55cdca0 100644
      void noteFrame(double frameMs, const FramePhaseTimes& phases) {
          frameStats_.record(frameMs, phases);
          if (benchmark_.running && benchmark_.elapsed > 0.0 && frameMs > 30.0) {
-@@ -1548,6 +1551,7 @@ private:
-         std::size_t slowFrames = 0;  // frames over 30 ms, and where their time went
-         double slowTotal = 0.0;
-         FramePhaseTimes slowPhases{};
-+    double lastMeshMs_ = 0.0;  // (the renderer's update, see lastMeshMillis)
-         FramePhaseTimes lastPhases{};
-         std::size_t startRss = 0;
-         std::size_t peakRss = 0;
+@@ -2109,6 +2112,7 @@ private:
+     double renderLogAge_ = 0.0;  // seconds since the log last said how the world draws (every ten while a world is open)
+     double frameMillis_ = 0.0;
+     double cpuMillis_ = 0.0;
++    double lastMeshMs_ = 0.0;  // the renderer's update last frame (see lastMeshMillis): chunk meshes taken in and uploaded
+     double fpsAccumulated_ = 0.0;
+     int fpsFrames_ = 0;
+     FrameStats frameStats_;
 diff --git a/src/client.cpp b/src/client.cpp
 index b7e46e3..ec31457 100644
 --- a/src/client.cpp
