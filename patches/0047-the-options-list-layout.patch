@@ -1,0 +1,55 @@
+--- a/src/game/options_video_screens.cpp	2027-01-02 14:09:51.778421427 +0200
++++ b/src/game/options_video_screens.cpp	2027-01-02 14:09:48.970394938 +0200
+@@ -1258,7 +1258,8 @@
+     const Layout& l = layout_;
+     const int rowStep = 22;
+     const int top = l.listY + 46;  // (the header buttons, the line that counts the pack's options, and the page strip)
+-    const int viewHeight = std::max(20, l.listHeight - 46);
++    // Whole rows only: the list ends on a row's boundary, so the last row is never drawn half way.
++    const int viewHeight = std::max(rowStep, (std::max(20, l.listHeight - 46) / rowStep) * rowStep);
+     const int width = l.listWidth - 7;
+     const auto button = [&](ShaderCard& card, int x, int y, int w, const char* label, int action, const std::string& id) {
+         const bool hot = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 18;
+@@ -1357,7 +1358,7 @@
+             g.text(fitted, static_cast<float>(prevX + 61 - g.textWidth(fitted) / 2), static_cast<float>(y + 6), kWhite);
+             if (whole) {
+                 if (!option->comment.empty()) g.setTooltip(option->comment, mouseX, mouseY, x, y, cellW, 20);
+-                else g.setTooltip(option->label + " (" + option->name + ")", mouseX, mouseY, x, y, cellW, 20);
++                else g.setTooltip(option->label, mouseX, mouseY, x, y, cellW, 20);
+             }
+             shaderCards_.push_back(std::move(rowCard));
+             continue;
+@@ -1385,16 +1386,21 @@
+         const std::string value = picked != settingsChosen_.end() ? picked->second : option->value;
+         const auto at = std::find(option->choices.begin(), option->choices.end(), value);
+         const std::string shown = at == option->choices.end() ? value : option->labels[static_cast<std::size_t>(at - option->choices.begin())];
++        // Where the value starts, and so how much of the cell the label may have: a slider keeps its bar on the right, a cycler its two arrows and the value
++        // between them. The label is cut to that, never drawn over the value.
++        const bool sliderRow = option->slider && option->choices.size() > 1;
++        const int valueX = sliderRow ? x + cellW - 74 : x + cellW - 124;
++        const int labelWidth = std::max(16, valueX - x - 10);
+         g.fill(x, y, x + cellW, y + 20, withAlpha(kBlack, 0.45f));
+-        g.text(ellipsize(font(), option->label, cellW - 84), static_cast<float>(x + 8), static_cast<float>(y + 6),
++        g.text(ellipsize(font(), option->label, labelWidth), static_cast<float>(x + 8), static_cast<float>(y + 6),
+                value == option->value ? kWhite : 0xFFFFD27Fu);
+         ShaderCard rowCard;
+         if (option->choices.size() < 2 && !option->slider) {  // a line with no value list is a plain row, not a cycler
+-            if (whole && !option->comment.empty()) g.setTooltip(option->comment, mouseX, mouseY, x, y, cellW, 20);
++            if (whole) g.setTooltip(option->comment.empty() ? option->label : option->comment, mouseX, mouseY, x, y, cellW, 20);
+             shaderCards_.push_back(std::move(rowCard));
+             continue;
+         }
+-        if (option->slider && option->choices.size() > 1) {
++        if (sliderRow) {
+             const Rect bar{x + cellW - 74, y + 4, 66, 12};
+             g.fill(bar.x, bar.y, bar.x + bar.width, bar.y + bar.height, withAlpha(kBlack, 0.6f));
+             const auto index = at == option->choices.end() ? 0 : static_cast<std::size_t>(at - option->choices.begin());
+@@ -1416,7 +1422,7 @@
+             }
+         }
+         if (whole) {
+-            g.setTooltip(option->comment.empty() ? option->label + " (" + option->name + ")" : option->comment, mouseX, mouseY, x, y, cellW, 20);
++            g.setTooltip(option->comment.empty() ? option->label : option->comment, mouseX, mouseY, x, y, cellW, 20);
+         }
+         shaderCards_.push_back(std::move(rowCard));
+     }
