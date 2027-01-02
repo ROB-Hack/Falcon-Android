@@ -1,0 +1,12 @@
+--- a/src/software/sw_gl.cpp	2027-01-02 14:23:28.823708354 +0200
++++ b/src/software/sw_gl.cpp	2027-01-02 14:27:20.017820615 +0200
+@@ -851,6 +851,9 @@
+     if (!g->color.color.empty()) presentImage(g->color.color.data(), g->color.width, g->color.height, windowWidth, windowHeight);
+ }
+ 
++// (the resolution scale is Vulkan's: the software renderer has no picture of the world's own)
++void APIENTRY SetWorldFramebuffer_(GLuint) {}
++
+ void installGlFunctions() {
+     g = std::make_unique<State>();
+ #define FALCON_SW_SET(ret, name, args) falcon::gl::name = &name##_;
