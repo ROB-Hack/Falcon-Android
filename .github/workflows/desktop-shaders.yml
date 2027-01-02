@@ -7,35 +7,51 @@ permissions:
   contents: read
 
 jobs:
-  join:
+  desktop:
     runs-on: ubuntu-24.04
     steps:
-      - name: What the build and the run need
+      - name: What the desktop build needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config xvfb mesa-utils \
-            libgl1-mesa-dri libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgl1-mesa-dev libglu1-mesa-dev wayland-protocols libwayland-dev libwayland-bin \
             libxkbcommon-dev libxkbcommon-x11-dev
 
+      - name: The branch the pull request is from
+        run: |
+          git clone --quiet --branch shader-settings https://github.com/ROB-Hack/Falcon upstream
+          git -C upstream log --oneline -3
+
+      - name: Configure
+        run: |
+          cmake -S upstream -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFALCON_WASM_MODS=ON \
+            -DFALCON_BUILD_TESTS=ON \
+            -DFALCON_CCACHE=OFF
+
+      - name: Build the client
+        run: cmake --build build -j"$(nproc)" --target Falcon
+
+      - name: Build the tests
+        run: cmake --build build -j"$(nproc)" --target falcon_tests
+
+      - name: Run them
+        run: ./build/tests/falcon_tests
+
+      - name: What was built
+        run: ls -l build/Falcon build/tests/falcon_tests
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: The branch
-        run: git clone --quiet --branch shader-settings https://github.com/ROB-Hack/Falcon upstream
-
-      - name: Configure and build the desktop client
-        run: |
-          cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFALCON_WASM_MODS=ON -DFALCON_BUILD_TESTS=OFF -DFALCON_CCACHE=OFF
-          cmake --build build -j"$(nproc)" --target Falcon
-
       - name: The 26.3 server, from Mojang's own manifest
         run: |
+          sudo apt-get install -y xvfb
           mkdir -p server && cd server
-          url=$(curl -sS https://piston-meta.mojang.com/mc/game/version_manifest_v2.json \
-            | python3 -c "import json,sys; d=json.load(sys.stdin); print([v['url'] for v in d['versions'] if v['id']=='26.3'][0])")
+          url=$(curl -sS https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | python3 -c "import json,sys; d=json.load(sys.stdin); print([v['url'] for v in d['versions'] if v['id']=='26.3'][0])")
           echo "version json: $url"
           server=$(curl -sS "$url" | python3 -c "import json,sys; print(json.load(sys.stdin)['downloads']['server']['url'])")
           echo "server jar: $server"
@@ -43,36 +59,24 @@ jobs:
           ls -l server.jar
           echo "eula=true" > eula.txt
           printf 'online-mode=false\nlevel-type=minecraft\\:flat\nspawn-protection=0\nmax-players=5\nview-distance=4\n' > server.properties
-
-      - name: Start it
-        run: |
-          cd server
           nohup java -Xmx1500M -jar server.jar nogui > server.log 2>&1 &
           for i in $(seq 1 60); do
-            if grep -q "Done (" server.log; then echo "server up after ${i}s"; break; fi
+            if grep -q "Done (" server.log; then echo "server up after ${i} tries"; break; fi
             sleep 2
           done
           tail -5 server.log
-          grep -q "Done (" server.log || { echo "the server did not come up"; exit 1; }
 
-      - name: Join with the client
+      - name: Join it with the client
         run: |
-          set +e
-          timeout 150 xvfb-run -a ./build/Falcon --connect 127.0.0.1:25565 --username Joiner --width 800 --height 480 > client.log 2>&1
-          echo "client exit: $?"
-          echo "=== join lines ==="
-          grep -iE "join|connect|encrypt|logged in|world" client.log | head -40
-          echo "=== what the server saw ==="
+          timeout 150 xvfb-run -a ./build/Falcon --connect 127.0.0.1:25565 --username Joiner --width 800 --height 480 > client.log 2>&1 || true
+          echo "=== the client ==="
+          grep -iE "join|connect|encrypt|logged|world" client.log | head -30
+          echo "=== the server ==="
           grep -iE "Joiner|logged in|joined" server/server.log | head -20
 
-      - name: Verdict
+      - name: Did it join
         run: |
-          if grep -qiE "joined the game|logged in" server/server.log; then
-            echo "PASS: the client completed the login on a 26.3 offline-mode server"
-          else
-            echo "FAIL: no login in the server log"
-            exit 1
-          fi
+          if grep -qiE "joined the game|logged in" server/server.log; then echo "PASS: the client logged in to a 26.3 offline-mode server"; else echo "FAIL: no login in the server log"; exit 1; fi
 
       - name: Keep the logs
         if: always()
