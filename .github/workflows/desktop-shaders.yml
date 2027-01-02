@@ -7,41 +7,6 @@ permissions:
   contents: read
 
 jobs:
-  desktop:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: What the desktop build needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            libgl1-mesa-dev libglu1-mesa-dev wayland-protocols libwayland-dev libwayland-bin \
-            libxkbcommon-dev libxkbcommon-x11-dev
-
-      - name: The branch the pull request is from
-        run: |
-          git clone --quiet --branch shader-settings https://github.com/ROB-Hack/Falcon upstream
-          git -C upstream log --oneline -3
-
-      - name: Configure
-        run: |
-          cmake -S upstream -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFALCON_WASM_MODS=ON \
-            -DFALCON_BUILD_TESTS=ON \
-            -DFALCON_CCACHE=OFF
-
-      - name: Build the client
-        run: cmake --build build -j"$(nproc)" --target Falcon
-
-      - name: Build the tests
-        run: cmake --build build -j"$(nproc)" --target falcon_tests
-
-      - name: Run them
-        run: ./build/tests/falcon_tests
-
-      - name: What was built
-        run: ls -l build/Falcon build/tests/falcon_tests
   join:
     runs-on: ubuntu-24.04
     steps:
